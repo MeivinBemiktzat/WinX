@@ -50,8 +50,7 @@ public sealed partial class MainWindow : Window
         // מתזמנים לאחר סיום פעימת ה-layout הנוכחית ליתר ביטחון.
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
         {
-            try { ContentFrame.Navigate(typeof(HomePage)); }
-            catch (Exception ex) { ShowStartupError(ex); }
+            ShowPage(typeof(HomePage));
         });
     }
 
@@ -59,7 +58,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            ContentFrame.Content = new TextBlock
+            ContentHost.Content = new TextBlock
             {
                 Text = "אירעה שגיאה בטעינת העמוד:\n" + ex.Message,
                 Margin = new Thickness(24),
@@ -101,12 +100,34 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // ניווט ישיר ללא Frame: יצירת מופע עמוד בקוד מנוהל (Activator) והצבתו
+    // ב-ContentControl. גישה זו עוקפת את שכבת ה-WinRT של Frame.Navigate,
+    // שקורסת (AccessViolation) בעת ניווט לעמודים שאינם רשומים ב-XAML type info
+    // בבנייה self-contained/unpackaged.
+    private readonly System.Collections.Generic.Stack<Type> _backStack = new();
+    private Type? _currentPage;
+
+    public void ShowPage(Type pageType, bool pushHistory = true)
+    {
+        try
+        {
+            if (pushHistory && _currentPage != null) _backStack.Push(_currentPage);
+            _currentPage = pageType;
+            ContentHost.Content = Activator.CreateInstance(pageType);
+            NavView.IsBackEnabled = _backStack.Count > 0;
+        }
+        catch (Exception ex)
+        {
+            ShowStartupError(ex);
+        }
+    }
+
     public void NavigateToTool(string toolId)
     {
         var tool = ToolRegistry.Instance.ById(toolId);
         if (tool == null) return;
         SettingsService.Instance.PushRecent(toolId);
-        ContentFrame.Navigate(tool.PageType, toolId, new DrillInNavigationTransitionInfo());
+        ShowPage(tool.PageType);
         SelectNavItem(toolId);
     }
 
@@ -122,13 +143,13 @@ public sealed partial class MainWindow : Window
     {
         if (args.IsSettingsInvoked)
         {
-            ContentFrame.Navigate(typeof(SettingsPage), null, new DrillInNavigationTransitionInfo());
+            ShowPage(typeof(SettingsPage));
             return;
         }
         if (args.InvokedItemContainer?.Tag is not string tag) return;
         if (tag == "__home")
         {
-            ContentFrame.Navigate(typeof(HomePage), null, new EntranceNavigationTransitionInfo());
+            ShowPage(typeof(HomePage));
             return;
         }
         NavigateToTool(tag);
@@ -136,7 +157,8 @@ public sealed partial class MainWindow : Window
 
     private void NavView_BackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args)
     {
-        if (ContentFrame.CanGoBack) ContentFrame.GoBack();
+        if (_backStack.Count > 0)
+            ShowPage(_backStack.Pop(), pushHistory: false);
     }
 
     // ===== חיפוש מרכזי =====

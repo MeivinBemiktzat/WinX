@@ -23,7 +23,11 @@ public abstract class ToolPage : Page
     protected ToolPage()
     {
         this.Loaded += OnPageLoaded;
+        this.Unloaded += (_, _) => { try { OnCleanup(); } catch { } };
     }
+
+    /// <summary>משוחרר כשעוזבים את העמוד — לעצירת טיימרים ומשאבים.</summary>
+    protected virtual void OnCleanup() { }
 
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {

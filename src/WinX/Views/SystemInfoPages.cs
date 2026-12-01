@@ -200,9 +200,8 @@ public sealed class PerfMonitorPage : ToolPage
         _cpuLine.Points = pts;
     }
 
-    protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
+    protected override void OnCleanup()
     {
-        base.OnNavigatedFrom(e);
         _timer?.Stop();
         _cpu?.Dispose(); _ram?.Dispose();
     }

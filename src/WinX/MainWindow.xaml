@@ -48,7 +48,9 @@
                     QuerySubmitted="SearchBox_QuerySubmitted" />
             </muxc:NavigationView.AutoSuggestBox>
 
-            <Frame x:Name="ContentFrame" />
+            <ContentControl x:Name="ContentHost"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
         </muxc:NavigationView>
     </Grid>
 </Window>

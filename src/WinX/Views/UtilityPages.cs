@@ -241,8 +241,7 @@ public sealed class TimeToolsPage : ToolPage
         _timer.Start();
     }
 
-    protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
-    { base.OnNavigatedFrom(e); _timer?.Stop(); }
+    protected override void OnCleanup() { _timer?.Stop(); }
 }
 
 // ==================== עורך Hosts ====================

@@ -140,6 +140,5 @@ public sealed class KeystrokePage : ToolPage
         _mouse.Text = (m.Count > 0 ? string.Join(", ", m) + " · " : "") + $"מיקום {p.X}, {p.Y}";
     }
 
-    protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
-    { base.OnNavigatedFrom(e); _timer?.Stop(); }
+    protected override void OnCleanup() { _timer?.Stop(); }
 }

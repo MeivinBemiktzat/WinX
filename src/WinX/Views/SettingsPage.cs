@@ -87,7 +87,7 @@ public sealed class SettingsPage : Page
             Row("איפוס", resetBtn)));
 
         var about = new Button { Content = "פתח עמוד אודות" };
-        about.Click += (_, _) => Frame.Navigate(typeof(AboutPage));
+        about.Click += (_, _) => { if (App.MainWindow is MainWindow mw) mw.ShowPage(typeof(AboutPage)); };
         root.Children.Add(about);
 
         Content = Ui.Scroll(root);

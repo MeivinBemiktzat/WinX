@@ -97,8 +97,7 @@ public sealed class ColorInspectorPage : ToolPage
         return (h, s * 100, l * 100);
     }
 
-    protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
-    { base.OnNavigatedFrom(e); _timer?.Stop(); }
+    protected override void OnCleanup() { _timer?.Stop(); }
 }
 
 // ==================== סרגל מסך ====================
@@ -146,8 +145,7 @@ public sealed class ScreenRulerPage : ToolPage
         }
     }
 
-    protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
-    { base.OnNavigatedFrom(e); _timer?.Stop(); }
+    protected override void OnCleanup() { _timer?.Stop(); }
 }
 
 // ==================== צילום מסך ====================
@@ -233,6 +231,5 @@ public sealed class MagnifierPage : ToolPage
         catch { }
     }
 
-    protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
-    { base.OnNavigatedFrom(e); _timer?.Stop(); }
+    protected override void OnCleanup() { _timer?.Stop(); }
 }
