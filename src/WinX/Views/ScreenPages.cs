@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Shapes;
 using Microsoft.UI;
 using Windows.UI;
 using WinX.Helpers;
+using Path = System.IO.Path;
 
 namespace WinX.Views;
 

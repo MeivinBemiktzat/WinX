@@ -108,14 +108,14 @@ public sealed class ThemePage : ToolPage
             InfoBarSeverity.Informational));
     }
 
-    private static Grid LabeledRow(string label, UIElement c)
+    private static Grid LabeledRow(string label, FrameworkElement c)
     {
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var t = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(t, 0); Grid.SetColumn(c, 1);
-        g.Children.Add(t); g.Children.Add((FrameworkElement)c);
+        g.Children.Add(t); g.Children.Add(c);
         return g;
     }
 }

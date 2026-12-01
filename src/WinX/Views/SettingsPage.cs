@@ -96,7 +96,7 @@ public sealed class SettingsPage : Page
         return Ui.Card(sp, title);
     }
 
-    private static Grid Row(string label, UIElement control)
+    private static Grid Row(string label, FrameworkElement control)
     {
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -104,7 +104,7 @@ public sealed class SettingsPage : Page
         var t = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(t, 0);
         Grid.SetColumn(control, 1);
-        g.Children.Add(t); g.Children.Add((FrameworkElement)control);
+        g.Children.Add(t); g.Children.Add(control);
         return g;
     }
 
