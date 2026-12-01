@@ -1,0 +1,20 @@
+## .NET / Visual Studio
+bin/
+obj/
+.vs/
+*.user
+*.suo
+Generated Files/
+
+## Build output
+dist/
+publish/
+*.msix
+*.appx
+
+## Rider
+.idea/
+
+## OS
+Thumbs.db
+.DS_Store

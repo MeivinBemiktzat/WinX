@@ -1,0 +1,129 @@
+using System;
+using System.Linq;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using WinX.Models;
+using WinX.Services;
+using WinX.Views;
+
+namespace WinX;
+
+public sealed partial class MainWindow : Window
+{
+    public MainWindow()
+    {
+        this.InitializeComponent();
+
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+        Title = "WinX";
+
+        ThemeService.Instance.Attach(this);
+        ThemeService.Instance.Apply();
+
+        var s = SettingsService.Instance.Settings;
+        try
+        {
+            AppWindow.Resize(new Windows.Graphics.SizeInt32(
+                (int)s.WindowWidth, (int)s.WindowHeight));
+        }
+        catch { }
+
+        BuildNavigation();
+        ContentFrame.Navigate(typeof(HomePage), null, new EntranceNavigationTransitionInfo());
+    }
+
+    private void BuildNavigation()
+    {
+        NavView.MenuItems.Clear();
+
+        // בית
+        NavView.MenuItems.Add(new NavigationViewItem
+        {
+            Content = "בית",
+            Tag = "__home",
+            Icon = new FontIcon { Glyph = "" }
+        });
+        NavView.MenuItems.Add(new NavigationViewItemSeparator());
+
+        var reg = ToolRegistry.Instance;
+        foreach (var category in reg.Categories)
+        {
+            NavView.MenuItems.Add(new NavigationViewItemHeader { Content = category });
+            foreach (var tool in reg.InCategory(category))
+            {
+                if (!SettingsService.Instance.IsModuleEnabled(tool.Id)) continue;
+                var item = new NavigationViewItem
+                {
+                    Content = tool.Title,
+                    Tag = tool.Id,
+                    Icon = new FontIcon { Glyph = tool.Glyph }
+                };
+                ToolTipService.SetToolTip(item, tool.Description);
+                NavView.MenuItems.Add(item);
+            }
+        }
+    }
+
+    public void NavigateToTool(string toolId)
+    {
+        var tool = ToolRegistry.Instance.ById(toolId);
+        if (tool == null) return;
+        SettingsService.Instance.PushRecent(toolId);
+        ContentFrame.Navigate(tool.PageType, toolId, new DrillInNavigationTransitionInfo());
+        SelectNavItem(toolId);
+    }
+
+    private void SelectNavItem(string tag)
+    {
+        foreach (var mi in NavView.MenuItems.OfType<NavigationViewItem>())
+        {
+            if ((string?)mi.Tag == tag) { NavView.SelectedItem = mi; return; }
+        }
+    }
+
+    private void NavView_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (args.IsSettingsInvoked)
+        {
+            ContentFrame.Navigate(typeof(SettingsPage), null, new DrillInNavigationTransitionInfo());
+            return;
+        }
+        if (args.InvokedItemContainer?.Tag is not string tag) return;
+        if (tag == "__home")
+        {
+            ContentFrame.Navigate(typeof(HomePage), null, new EntranceNavigationTransitionInfo());
+            return;
+        }
+        NavigateToTool(tag);
+    }
+
+    private void NavView_BackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args)
+    {
+        if (ContentFrame.CanGoBack) ContentFrame.GoBack();
+    }
+
+    // ===== חיפוש מרכזי =====
+
+    private void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+        var results = ToolRegistry.Instance.Search(sender.Text).Take(12).ToList();
+        sender.ItemsSource = results;
+        sender.DisplayMemberPath = nameof(ToolInfo.Title);
+    }
+
+    private void SearchBox_SuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
+    {
+        if (args.SelectedItem is ToolInfo t) NavigateToTool(t.Id);
+    }
+
+    private void SearchBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        if (args.ChosenSuggestion is ToolInfo t) { NavigateToTool(t.Id); return; }
+        var first = ToolRegistry.Instance.Search(args.QueryText).FirstOrDefault();
+        if (first != null) NavigateToTool(first.Id);
+    }
+}

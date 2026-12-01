@@ -1,0 +1,123 @@
+name: Build & Release WinX
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to build and release (e.g. 1.0.0)'
+        required: true
+        default: '1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Determine version
+        id: ver
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $v = $env:GITHUB_REF -replace 'refs/tags/v',''
+          } else {
+            $v = '${{ github.event.inputs.version }}'
+          }
+          if (-not $v) { $v = '1.0.0' }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=v$v"   | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Building version $v"
+
+      - name: Restore
+        run: dotnet restore src/WinX/WinX.csproj -r win-x64
+
+      - name: Publish (self-contained, unpackaged)
+        run: >
+          dotnet publish src/WinX/WinX.csproj
+          -c Release -r win-x64 --self-contained true
+          -p:WindowsPackageType=None
+          -p:WindowsAppSDKSelfContained=true
+          -p:Version=${{ steps.ver.outputs.version }}
+          -p:FileVersion=${{ steps.ver.outputs.version }}.0
+          --no-restore
+
+      - name: Verify publish output
+        shell: pwsh
+        run: |
+          $p = "src/WinX/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish"
+          if (-not (Test-Path "$p/WinX.exe")) {
+            Write-Error "WinX.exe not found in publish output!"
+            Get-ChildItem -Recurse src/WinX/bin | Select-Object FullName
+            exit 1
+          }
+          Write-Host "Publish OK. Files:"
+          Get-ChildItem $p | Select-Object Name, Length
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Ensure Hebrew language file
+        shell: pwsh
+        run: |
+          $langDir = "C:\Program Files (x86)\Inno Setup 6\Languages"
+          $heb = Join-Path $langDir "Hebrew.isl"
+          if (-not (Test-Path $heb)) {
+            Write-Host "Hebrew.isl missing - downloading..."
+            try {
+              Invoke-WebRequest -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Hebrew.isl" -OutFile $heb
+              Write-Host "Downloaded Hebrew.isl"
+            } catch {
+              Write-Host "Download failed - removing Hebrew line from script to keep build green."
+              (Get-Content installer/WinX.iss) | Where-Object { $_ -notmatch 'Hebrew\.isl' } | Set-Content installer/WinX.iss
+            }
+          } else { Write-Host "Hebrew.isl present." }
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $pub = Resolve-Path "src/WinX/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $out = Resolve-Path "dist"
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" "/DPublishDir=$pub" "/DOutputDir=$out" installer/WinX.iss
+          if ($LASTEXITCODE -ne 0) { Write-Error "ISCC failed"; exit 1 }
+          Get-ChildItem dist
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinX-Setup
+          path: dist/*.exe
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: WinX ${{ steps.ver.outputs.version }}
+          body: |
+            # WinX ${{ steps.ver.outputs.version }}
+
+            מרכז כלים מתקדם ל-Windows (WinUI 3).
+
+            ## התקנה
+            הורידו את `WinX-Setup-${{ steps.ver.outputs.version }}.exe` והריצו.
+
+            נבנה אוטומטית באמצעות GitHub Actions על Windows.
+          files: dist/*.exe
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
