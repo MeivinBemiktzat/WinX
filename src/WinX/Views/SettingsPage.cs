@@ -12,9 +12,13 @@ public sealed class SettingsPage : Page
 {
     private readonly SettingsService _s = SettingsService.Instance;
 
-    protected override void OnNavigatedTo(NavigationEventArgs e)
+    public SettingsPage()
     {
-        base.OnNavigatedTo(e);
+        this.Loaded += (_, _) => Build();
+    }
+
+    private void Build()
+    {
         var root = Ui.PageRoot("הגדרות", "העדפות כלליות של WinX. כל שינוי נשמר מיידית לקובץ JSON.", "");
 
         // מראה

@@ -32,7 +32,41 @@ public sealed partial class MainWindow : Window
         catch { }
 
         BuildNavigation();
-        ContentFrame.Navigate(typeof(HomePage), null, new EntranceNavigationTransitionInfo());
+
+        // חשוב: ניווט ראשוני נדחה לאירוע Loaded. ניווט ב-Frame שבתוך
+        // NavigationView לפני החלת התבנית וטעינת העץ החזותי עלול לגרום
+        // ל-AccessViolation בשכבת ה-WinRT. ב-Loaded העץ מוכן.
+        NavView.Loaded += OnShellLoaded;
+    }
+
+    private bool _initialNavigationDone;
+
+    private void OnShellLoaded(object sender, RoutedEventArgs e)
+    {
+        NavView.Loaded -= OnShellLoaded;
+        if (_initialNavigationDone) return;
+        _initialNavigationDone = true;
+
+        // מתזמנים לאחר סיום פעימת ה-layout הנוכחית ליתר ביטחון.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+        {
+            try { ContentFrame.Navigate(typeof(HomePage)); }
+            catch (Exception ex) { ShowStartupError(ex); }
+        });
+    }
+
+    private void ShowStartupError(Exception ex)
+    {
+        try
+        {
+            ContentFrame.Content = new TextBlock
+            {
+                Text = "אירעה שגיאה בטעינת העמוד:\n" + ex.Message,
+                Margin = new Thickness(24),
+                TextWrapping = TextWrapping.Wrap
+            };
+        }
+        catch { }
     }
 
     private void BuildNavigation()

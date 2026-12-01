@@ -11,9 +11,13 @@ namespace WinX.Views;
 
 public sealed class AboutPage : Page
 {
-    protected override void OnNavigatedTo(NavigationEventArgs e)
+    public AboutPage()
     {
-        base.OnNavigatedTo(e);
+        this.Loaded += (_, _) => Build();
+    }
+
+    private void Build()
+    {
         var root = Ui.PageRoot("אודות WinX", "מרכז כלים מתקדם ל-Windows.", "");
 
         var ver = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.0.0.0";

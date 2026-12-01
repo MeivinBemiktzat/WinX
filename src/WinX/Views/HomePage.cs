@@ -12,10 +12,9 @@ namespace WinX.Views;
 
 public sealed class HomePage : Page
 {
-    protected override void OnNavigatedTo(NavigationEventArgs e)
+    public HomePage()
     {
-        base.OnNavigatedTo(e);
-        Build();
+        this.Loaded += (_, _) => Build();
     }
 
     private void Build()
