@@ -48,6 +48,7 @@ public sealed class SettingsPage : Page
         root.Children.Add(Group("התנהגות",
             Toggle("אנימציות ומעברים", _s.Settings.AnimationsEnabled, v => { _s.Settings.AnimationsEnabled = v; _s.Save(); }),
             Toggle("בקשת אישור לפני שינויי מערכת", _s.Settings.ConfirmSystemChanges, v => { _s.Settings.ConfirmSystemChanges = v; _s.Save(); }),
+            Toggle("סגירה למגש המערכת (שמירה על קיצורים וסביבות פעילים)", _s.Settings.CloseToTray, v => { _s.Settings.CloseToTray = v; _s.Save(); }),
             Toggle("יצירת נקודת שחזור לפני שינוי משמעותי", _s.Settings.CreateRestorePoints, v => { _s.Settings.CreateRestorePoints = v; _s.Save(); }),
             Toggle("הפעלת WinX עם הפעלת Windows", _s.Settings.RunAtStartup, v => { _s.Settings.RunAtStartup = v; _s.Save(); StartupHelper.SetSelfStartup(v); })));
 

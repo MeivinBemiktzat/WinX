@@ -120,62 +120,6 @@ public sealed class ThemePage : ToolPage
     }
 }
 
-// ==================== סביבות עבודה ====================
-public sealed class WorkspacesPage : ToolPage
-{
-    protected override string ToolId => "workspaces";
-    private sealed class Workspace { public string Name { get; set; } = ""; public List<string> Apps { get; set; } = new(); }
-    private readonly List<Workspace> _list = new();
-    private readonly StackPanel _panel = new() { Spacing = 8 };
-    private string File_ => Path.Combine(SettingsService.Instance.DataDirectory, "workspaces.json");
-
-    protected override void BuildContent(StackPanel root)
-    {
-        Load();
-        root.Children.Add(Ui.Info("סביבות עבודה",
-            "הגדר קבוצת תוכנות/קבצים ופתח את כולם יחד בלחיצה אחת — למשל סביבת \"לימוד\" או \"עבודה\".",
-            InfoBarSeverity.Informational));
-        var nameBox = new TextBox { PlaceholderText = "שם סביבה חדשה", Width = 240 };
-        var add = new Button { Content = "צור סביבה" };
-        add.Click += (_, _) => { if (nameBox.Text.Trim().Length > 0) { _list.Add(new Workspace { Name = nameBox.Text.Trim() }); nameBox.Text = ""; Save(); Render(); } };
-        root.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { nameBox, add } });
-        root.Children.Add(Ui.Card(_panel, "הסביבות שלי"));
-        Render();
-    }
-
-    private void Render()
-    {
-        _panel.Children.Clear();
-        if (_list.Count == 0) _panel.Children.Add(new TextBlock { Text = "אין סביבות עדיין.", Opacity = 0.6 });
-        foreach (var w in _list)
-        {
-            var header = new TextBlock { Text = w.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 15 };
-            var appsText = new TextBlock { Text = w.Apps.Count == 0 ? "אין פריטים" : string.Join("\n", w.Apps), Opacity = 0.7, FontSize = 12, TextWrapping = TextWrapping.Wrap };
-            var pathBox = new TextBox { PlaceholderText = "נתיב לתוכנה/קובץ", Width = 300 };
-            var addApp = new Button { Content = "הוסף" };
-            addApp.Click += (_, _) => { if (pathBox.Text.Trim().Length > 0) { w.Apps.Add(pathBox.Text.Trim()); Save(); Render(); } };
-            var launch = new Button { Content = "פתח הכול" };
-            launch.Click += (_, _) => Launch(w);
-            var del = new Button { Content = "מחק סביבה" };
-            del.Click += (_, _) => { _list.Remove(w); Save(); Render(); };
-            var card = new StackPanel { Spacing = 8 };
-            card.Children.Add(header); card.Children.Add(appsText);
-            card.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { pathBox, addApp } });
-            card.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { launch, del } });
-            _panel.Children.Add(Ui.Card(card));
-        }
-    }
-
-    private void Launch(Workspace w)
-    {
-        foreach (var a in w.Apps)
-            try { Process.Start(new ProcessStartInfo(a) { UseShellExecute = true }); } catch { }
-    }
-
-    private void Load() { try { if (File.Exists(File_)) { var l = JsonSerializer.Deserialize<List<Workspace>>(File.ReadAllText(File_)); if (l != null) { _list.Clear(); _list.AddRange(l); } } } catch { } }
-    private void Save() { try { File.WriteAllText(File_, JsonSerializer.Serialize(_list)); } catch { } }
-}
-
 // ==================== שורת המשימות ותפריט התחל ====================
 public sealed class TaskbarPage : ToolPage
 {

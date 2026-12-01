@@ -39,6 +39,50 @@ public sealed partial class MainWindow : Window
         NavView.Loaded += OnShellLoaded;
     }
 
+    private bool _reallyExit;
+
+    private void InitTrayAndHotkeys()
+    {
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            HotkeyService.Instance.Attach(hwnd);
+            HotkeyService.Instance.Reload();
+            TrayService.Instance.Attach(hwnd);
+            TrayService.Instance.OnOpenRequested = () => DispatcherQueue.TryEnqueue(ShowAndActivate);
+            TrayService.Instance.OnExitRequested = () => DispatcherQueue.TryEnqueue(() =>
+            {
+                _reallyExit = true;
+                TrayService.Instance.Remove();
+                Application.Current.Exit();
+            });
+            AppWindow.Closing += OnAppWindowClosing;
+            Views.DockController.RestoreOnStartup();
+        }
+        catch (Exception ex) { Log.Error("Shell", ex); }
+    }
+
+    private void OnAppWindowClosing(Microsoft.UI.Windowing.AppWindow sender,
+        Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
+    {
+        // סגירה למגש: החלון מוסתר כדי שסביבות העבודה והקיצורים יישארו זמינים.
+        if (!_reallyExit && SettingsService.Instance.Settings.CloseToTray)
+        {
+            args.Cancel = true;
+            try { AppWindow.Hide(); } catch { }
+        }
+        else
+        {
+            try { TrayService.Instance.Remove(); } catch { }
+        }
+    }
+
+    private void ShowAndActivate()
+    {
+        try { AppWindow.Show(); } catch { }
+        Activate();
+    }
+
     private bool _initialNavigationDone;
 
     private void OnShellLoaded(object sender, RoutedEventArgs e)
@@ -51,6 +95,7 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
         {
             ShowPage(typeof(HomePage));
+            InitTrayAndHotkeys();
         });
     }
 

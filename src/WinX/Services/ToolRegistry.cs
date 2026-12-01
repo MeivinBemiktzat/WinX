@@ -57,7 +57,18 @@ public sealed class ToolRegistry
 
     private static List<ToolInfo> BuildTools() => new()
     {
+        // ===== עיצוב וסביבות =====
+        new() { Id="experiences", Title="עיצובים וסביבות", Category="עיצוב", Glyph="",
+            Description="החלפת מראה ותחושה של Windows: Mac, Android, Glass, Minimal, Gaming ועוד — עם תצוגה מקדימה וחזרה.", PageType=typeof(ExperiencesPage),
+            Keywords=new[]{"experience","עיצוב","mac","android","glass","retro","theme","סביבה","מראה"} },
+        new() { Id="tweaks", Title="כוונונים ונוחות", Category="עיצוב", Glyph="",
+            Description="עשרות כוונונים אמיתיים למראה ולנוחות שאינם זמינים בקלות בהגדרות, כולל תפריט קליק-ימני קלאסי.", PageType=typeof(TweaksPage),
+            Keywords=new[]{"tweak","כוונון","נוחות","registry","context menu","explorer"} },
+
         // ===== התאמת שולחן עבודה =====
+        new() { Id="dock", Title="Dock צף", Category="שולחן עבודה", Glyph="",
+            Description="סרגל אפליקציות צף תמיד-מעל עם אייקונים אמיתיים, בכל קצה מסך.", PageType=typeof(DockPage),
+            Keywords=new[]{"dock","סרגל","משגר","צף"} },
         new() { Id="notes", Title="פתקים צפים", Category="שולחן עבודה", Glyph="",
             Description="פתקים ממוקמים על שולחן העבודה, נשמרים אוטומטית.", PageType=typeof(NotesPage),
             Keywords=new[]{"notes","פתק","sticky","תזכורת"} },
@@ -175,6 +186,9 @@ public sealed class ToolRegistry
             Keywords=new[]{"power","חשמל","סוללה","shutdown","כיבוי"} },
 
         // ===== ניהול =====
+        new() { Id="activitylog", Title="היסטוריית פעולות", Category="ניהול", Glyph="",
+            Description="יומן כל הפעולות, השינויים והשגיאות של WinX.", PageType=typeof(ActivityLogPage),
+            Keywords=new[]{"log","היסטוריה","יומן","פעולות"} },
         new() { Id="modules", Title="מודולים והרחבות", Category="ניהול", Glyph="",
             Description="הפעלה וכיבוי של מודולים והצגת ההרשאות הדרושות.", PageType=typeof(ModulesPage),
             Keywords=new[]{"modules","מודול","הרחבה","extension"} },

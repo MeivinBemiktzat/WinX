@@ -24,6 +24,7 @@ public sealed class AppSettings
     public bool RunAtStartup { get; set; } = false;
     public bool ConfirmSystemChanges { get; set; } = true;
     public bool CreateRestorePoints { get; set; } = true;
+    public bool CloseToTray { get; set; } = true;
 
     public double WindowWidth { get; set; } = 1200;
     public double WindowHeight { get; set; } = 780;
