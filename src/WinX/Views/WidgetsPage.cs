@@ -57,15 +57,9 @@ public sealed class WidgetHostWindow : Window
             try { var p = e.GetCurrentPoint((UIElement)s); if (!p.Properties.IsLeftButtonPressed) return; var h = WinRT.Interop.WindowNative.GetWindowHandle(this); ReleaseCapture(); SendMessage(h, WM_NCLBUTTONDOWN, new IntPtr(2), IntPtr.Zero); } catch { }
         };
 
-        var card = new Border
-        {
-            Background = new SolidColorBrush(Color.FromArgb(205, 32, 32, 38)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(10),
-            Child = content
-        };
+        var card = StyleChrome(_inst.Get("style", "glass"), _inst.Accent);
+        card.Padding = new Thickness(10);
+        card.Child = content;
 
         var root = new Grid { FlowDirection = FlowDirection.RightToLeft };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -83,7 +77,7 @@ public sealed class WidgetHostWindow : Window
             if (AppWindow.Presenter is OverlappedPresenter p)
             {
                 p.SetBorderAndTitleBar(false, false);
-                p.IsAlwaysOnTop = true; p.IsResizable = true; p.IsMaximizable = false; p.IsMinimizable = false;
+                p.IsAlwaysOnTop = false; p.IsResizable = true; p.IsMaximizable = false; p.IsMinimizable = false;
             }
             AppWindow.IsShownInSwitchers = false;
             AppWindow.MoveAndResize(new Windows.Graphics.RectInt32((int)_inst.X, (int)_inst.Y, _inst.Width, _inst.Height + 26));
@@ -94,8 +88,29 @@ public sealed class WidgetHostWindow : Window
                     try { _inst.X = AppWindow.Position.X; _inst.Y = AppWindow.Position.Y; _inst.Width = AppWindow.Size.Width; _inst.Height = Math.Max(60, AppWindow.Size.Height - 26); WidgetService.Instance.Save(); } catch { }
                 }
             };
+
+            // שכבת שולחן עבודה: מתחת לחלונות רגילים (לא Topmost מתחזה).
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            var mode = SettingsService.Instance.GetToolSetting("widgets", "layer", "desktop");
+            bool embedded = false;
+            if (mode == "behind") embedded = DesktopLayer.TryEmbedBehindIcons(hwnd);
+            if (!embedded) DesktopLayer.SendToDesktop(hwnd);
         }
         catch (Exception ex) { Log.Error("Widgets", ex); }
+    }
+
+    private static Border StyleChrome(string style, string accentHex)
+    {
+        Color Hex(string h) { try { h = h.TrimStart('#'); return Color.FromArgb(255, Convert.ToByte(h[..2], 16), Convert.ToByte(h.Substring(2, 2), 16), Convert.ToByte(h.Substring(4, 2), 16)); } catch { return Colors.DodgerBlue; } }
+        var accent = Hex(accentHex);
+        return style switch
+        {
+            "minimal" => new Border { Background = new SolidColorBrush(Color.FromArgb(160, 20, 20, 24)), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(10) },
+            "neon" => new Border { Background = new SolidColorBrush(Color.FromArgb(220, 10, 10, 16)), BorderBrush = new SolidColorBrush(accent), BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(12) },
+            "fluent" => new Border { Background = new SolidColorBrush(Color.FromArgb(210, 40, 40, 48)), BorderBrush = new SolidColorBrush(Color.FromArgb(50, 255, 255, 255)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8) },
+            "elegant" => new Border { Background = new SolidColorBrush(Color.FromArgb(225, 24, 22, 30)), BorderBrush = new SolidColorBrush(Color.FromArgb(90, 212, 175, 55)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16) },
+            _ => new Border { Background = new SolidColorBrush(Color.FromArgb(185, 32, 32, 40)), BorderBrush = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16) }, // glass
+        };
     }
 }
 
@@ -126,6 +141,12 @@ public static class WidgetController
         foreach (var inst in WidgetService.Instance.Instances.ToList())
             Open(inst);
     }
+
+    public static void HideAll()
+    {
+        foreach (var id in WidgetService.Instance.OpenIds.ToList())
+            Close(id);
+    }
 }
 
 // ===================== עורך ווידג'ט =====================
@@ -135,15 +156,21 @@ public static class WidgetEditor
     {
         var title = new TextBox { Header = "כותרת", Text = inst.Title };
         var accent = new TextBox { Header = "צבע הדגשה (HEX)", Text = inst.Accent, Width = 160 };
+        var styleCombo = new ComboBox { Header = "סגנון עיצוב", MinWidth = 160 };
+        string[] styles = { "glass", "minimal", "neon", "fluent", "elegant" };
+        string[] styleNames = { "Glass", "Minimal", "Neon", "Fluent", "Elegant" };
+        foreach (var sn in styleNames) styleCombo.Items.Add(sn);
+        styleCombo.SelectedIndex = Math.Max(0, Array.IndexOf(styles, inst.Get("style", "glass")));
         var cfg = new TextBox
         {
             Header = "הגדרות מתקדמות (key=value בכל שורה)",
-            Text = string.Join("\n", inst.Config.Select(kv => $"{kv.Key}={kv.Value}")),
+            Text = string.Join("\n", inst.Config.Where(kv => kv.Key != "style").Select(kv => $"{kv.Key}={kv.Value}")),
             AcceptsReturn = true, Height = 140, TextWrapping = TextWrapping.Wrap
         };
         var hint = HintFor(inst.TypeId);
         var panel = new StackPanel { Spacing = 10 };
-        panel.Children.Add(title); panel.Children.Add(accent);
+        panel.Children.Add(title);
+        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { accent, styleCombo } });
         if (hint != null) panel.Children.Add(new TextBlock { Text = hint, Opacity = 0.7, FontSize = 12, TextWrapping = TextWrapping.Wrap });
         panel.Children.Add(cfg);
 
@@ -158,6 +185,7 @@ public static class WidgetEditor
                 int eq = line.IndexOf('=');
                 if (eq > 0) inst.Config[line[..eq].Trim()] = line[(eq + 1)..].Trim();
             }
+            inst.Config["style"] = styles[Math.Max(0, styleCombo.SelectedIndex)];
             WidgetService.Instance.Save();
             onSaved();
         }
@@ -193,7 +221,18 @@ public sealed class WidgetsPage : ToolPage
 
         var custom = new Button { Content = "צור ווידג'ט מותאם אישית", Style = Accent() };
         custom.Click += async (_, _) => await CreateCustom();
-        root.Children.Add(custom);
+        var hideAll = new Button { Content = "הסתר הכול" };
+        hideAll.Click += (_, _) => WidgetController.HideAll();
+        var showAll = new Button { Content = "הצג הכול" };
+        showAll.Click += (_, _) => WidgetController.RestoreAll();
+        var layer = new ComboBox { MinWidth = 220, Header = "שכבת תצוגה" };
+        layer.Items.Add("שכבת שולחן עבודה (מומלץ)"); layer.Items.Add("מאחורי אייקונים (ניסיוני)");
+        layer.SelectedIndex = SettingsService.Instance.GetToolSetting("widgets", "layer", "desktop") == "behind" ? 1 : 0;
+        layer.SelectionChanged += (_, _) => SettingsService.Instance.SetToolSetting("widgets", "layer", layer.SelectedIndex == 1 ? "behind" : "desktop");
+        root.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Bottom, Children = { custom, hideAll, showAll, layer } });
+        root.Children.Add(Ui.Info("שילוב בשולחן העבודה",
+            "הווידג'טים יושבים בשכבת שולחן העבודה (מתחת לחלונות רגילים), ללא מסגרת וללא גניבת פוקוס. מצב \"מאחורי אייקונים\" הוא ניסיוני ותלוי בגרסת Windows; אם אינו יציב, השתמש בשכבת שולחן העבודה.",
+            InfoBarSeverity.Informational));
 
         root.Children.Add(new TextBlock { Text = "ווידג'טים פעילים", FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) });
         root.Children.Add(Ui.Card(_active));

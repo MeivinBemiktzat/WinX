@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Net.Http;
 using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -157,6 +158,16 @@ public static class WidgetCatalog
         Add("calc_mini", "מחשבון מהיר", "כלים", 240, 150, (w, l) => CalcMini(w, l));
         Add("temp_manual", "טמפרטורה", "כלים", 200, 120, (w, l) => WidgetUtil.Center(WidgetUtil.Big(w.Get("temp", "20") + "°", 34), new TextBlock { Text = w.Get("city", "מקומי"), Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center }));
         Add("battery_ring", "סוללה (טבעת)", "כלים", 160, 160, (w, l) => BatteryRing(w, l));
+
+        // ===== פיד (Live Feed) =====
+        Add("feed_headlines", "כותרות מתחלפות", "פיד", 300, 110, (w, l) => FeedHeadlines(w, l));
+        Add("feed_breaking", "מבזק אחרון", "פיד", 300, 130, (w, l) => FeedBreaking(w, l));
+        Add("feed_top", "חמש הכותרות המובילות", "פיד", 300, 180, (w, l) => FeedTop(w, l));
+        Add("feed_source", "מקור נבחר", "פיד", 300, 180, (w, l) => FeedBySource(w, l));
+        Add("feed_media", "תמונה ומדיה", "פיד", 300, 220, (w, l) => FeedMedia(w, l));
+
+        // ===== מזג אוויר (Open-Meteo, ללא מפתח) =====
+        Add("weather", "מזג אוויר", "מערכת", 240, 150, (w, l) => Weather(w, l));
 
         return list;
     }
@@ -458,6 +469,119 @@ public static class WidgetCatalog
         inp.TextChanged += (_, _) => { try { res.Text = Eval(inp.Text).ToString("G6"); } catch { res.Text = ""; } };
         return WidgetUtil.Center(inp, res);
     }
+
+    // ---------- פיד ----------
+    private static FrameworkElement FeedHeadlines(WidgetInstance w, bool live)
+    {
+        var t = new TextBlock { FontSize = 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis };
+        var src = new TextBlock { Opacity = 0.6, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center };
+        var panel = WidgetUtil.Center(t, src);
+        int idx = 0;
+        WidgetUtil.Live(panel, 5, () =>
+        {
+            var items = FeedService.Instance.Query().Take(10).ToList();
+            if (items.Count == 0) { t.Text = "אין עדכונים"; src.Text = ""; return; }
+            var it = items[idx % items.Count]; idx++;
+            t.Text = it.Title; src.Text = it.SourceName + " · " + FeedReaderPage.Ago(it.Published);
+        }, live);
+        return panel;
+    }
+
+    private static FrameworkElement FeedBreaking(WidgetInstance w, bool live)
+    {
+        var tag = new Border { Background = new SolidColorBrush(WidgetUtil.Hex("#D32F2F")), CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 2, 8, 2), HorizontalAlignment = HorizontalAlignment.Center, Child = new TextBlock { Text = "מבזק", Foreground = new SolidColorBrush(Colors.White), FontWeight = FontWeights.Bold, FontSize = 12 } };
+        var t = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis };
+        var panel = WidgetUtil.Center(tag, t);
+        WidgetUtil.Live(panel, 20, () => { var it = FeedService.Instance.Query().FirstOrDefault(); t.Text = it?.Title ?? "אין עדכונים"; }, live);
+        return panel;
+    }
+
+    private static FrameworkElement FeedTop(WidgetInstance w, bool live)
+    {
+        var sp = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        void Fill()
+        {
+            sp.Children.Clear();
+            foreach (var it in FeedService.Instance.Query().Take(5))
+            {
+                var tb = new TextBlock { Text = "• " + it.Title, FontSize = 13, TextWrapping = TextWrapping.Wrap, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis };
+                sp.Children.Add(tb);
+            }
+            if (sp.Children.Count == 0) sp.Children.Add(new TextBlock { Text = "אין עדכונים", Opacity = 0.6 });
+        }
+        WidgetUtil.Live(sp, 30, Fill, live);
+        return sp;
+    }
+
+    private static FrameworkElement FeedBySource(WidgetInstance w, bool live)
+    {
+        var sp = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        void Fill()
+        {
+            sp.Children.Clear();
+            var srcId = w.Get("sourceId", "");
+            var items = string.IsNullOrEmpty(srcId) ? FeedService.Instance.Query() : FeedService.Instance.Query(sourceIds: new[] { srcId });
+            foreach (var it in items.Take(5))
+                sp.Children.Add(new TextBlock { Text = "• " + it.Title, FontSize = 13, TextWrapping = TextWrapping.Wrap, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis });
+            if (sp.Children.Count == 0) sp.Children.Add(new TextBlock { Text = "הגדר מקור (sourceId) בעריכה", Opacity = 0.6, TextWrapping = TextWrapping.Wrap });
+        }
+        WidgetUtil.Live(sp, 30, Fill, live);
+        return sp;
+    }
+
+    private static FrameworkElement FeedMedia(WidgetInstance w, bool live)
+    {
+        var img = new Image { Stretch = Stretch.UniformToFill, MinHeight = 120 };
+        var t = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 6, 0, 0) };
+        var panel = new StackPanel { Spacing = 2 };
+        panel.Children.Add(new Border { CornerRadius = new CornerRadius(8), Child = img, Height = 120 });
+        panel.Children.Add(t);
+        WidgetUtil.Live(panel, 30, () =>
+        {
+            var it = FeedService.Instance.Query().FirstOrDefault(i => !string.IsNullOrEmpty(i.ImageUrl)) ?? FeedService.Instance.Query().FirstOrDefault();
+            if (it == null) { t.Text = "אין עדכונים"; return; }
+            t.Text = it.Title;
+            if (!string.IsNullOrEmpty(it.ImageUrl)) { try { img.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(it.ImageUrl)); } catch { } }
+        }, live);
+        return panel;
+    }
+
+    // ---------- מזג אוויר ----------
+    private static readonly HttpClient _weatherHttp = new() { Timeout = TimeSpan.FromSeconds(12) };
+    private static FrameworkElement Weather(WidgetInstance w, bool live)
+    {
+        var city = new TextBlock { Text = w.Get("city", "ירושלים"), Opacity = 0.75, HorizontalAlignment = HorizontalAlignment.Center };
+        var temp = WidgetUtil.Big("—", 34);
+        var desc = new TextBlock { Opacity = 0.8, HorizontalAlignment = HorizontalAlignment.Center };
+        var panel = WidgetUtil.Center(city, temp, desc);
+        async void Update()
+        {
+            try
+            {
+                double lat = double.TryParse(w.Get("lat", "31.78"), out var la) ? la : 31.78;
+                double lon = double.TryParse(w.Get("lon", "35.21"), out var lo) ? lo : 35.21;
+                var url = $"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,weather_code";
+                var json = await _weatherHttp.GetStringAsync(url);
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                var cur = doc.RootElement.GetProperty("current");
+                double tC = cur.GetProperty("temperature_2m").GetDouble();
+                int code = cur.GetProperty("weather_code").GetInt32();
+                temp.Text = $"{tC:N0}°";
+                desc.Text = WeatherDesc(code);
+            }
+            catch { temp.Text = "—"; desc.Text = "לא זמין (אין רשת)"; }
+        }
+        if (live) { Update(); var t = new DispatcherTimer { Interval = TimeSpan.FromMinutes(20) }; t.Tick += (_, _) => Update(); panel.Unloaded += (_, _) => t.Stop(); t.Start(); }
+        else { temp.Text = "21°"; desc.Text = "בהיר"; }
+        return panel;
+    }
+
+    private static string WeatherDesc(int code) => code switch
+    {
+        0 => "בהיר", 1 or 2 => "מעונן חלקית", 3 => "מעונן",
+        45 or 48 => "ערפל", >= 51 and <= 67 => "גשם", >= 71 and <= 77 => "שלג",
+        >= 80 and <= 82 => "ממטרים", >= 95 => "סופת רעמים", _ => "—"
+    };
 
     // ---------- עזרים ----------
     private static double TotalRam()

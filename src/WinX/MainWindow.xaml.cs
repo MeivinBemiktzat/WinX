@@ -103,9 +103,15 @@ public sealed partial class MainWindow : Window
                 TrayService.Instance.Remove();
                 Application.Current.Exit();
             });
+            TrayService.Instance.OnFeedRequested = () => DispatcherQueue.TryEnqueue(Views.FeedSidePanel.Open);
             AppWindow.Closing += OnAppWindowClosing;
             Views.DockController.RestoreOnStartup();
             Views.WidgetController.RestoreAll();
+
+            // Live Feed: רענון אוטומטי, התראות וחלונית צד
+            Views.FeedToast.HookFeed();
+            FeedService.Instance.StartAutoRefresh();
+            Views.FeedSidePanel.RestoreOnStartup();
         }
         catch (Exception ex) { Log.Error("Shell", ex); }
     }
