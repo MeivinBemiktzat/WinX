@@ -38,34 +38,38 @@ public sealed class WidgetHostWindow : Window
         try { content = def?.Build(_inst, true) ?? new TextBlock { Text = "ווידג'ט לא ידוע" }; }
         catch (Exception ex) { Log.Error("Widgets", ex); content = new TextBlock { Text = "שגיאה" }; }
 
-        var title = new TextBlock { Text = string.IsNullOrWhiteSpace(_inst.Title) ? def?.Name ?? "" : _inst.Title, FontSize = 12, Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
-        var edit = new Button { Content = new FontIcon { Glyph = "", FontSize = 11 }, Width = 28, Height = 24, Padding = new Thickness(0), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
-        edit.Click += async (_, _) => { if (Content is FrameworkElement fe) await WidgetEditor.ShowAsync(fe.XamlRoot, _inst, () => { Build(); Configure(); }); };
-        var close = new Button { Content = new FontIcon { Glyph = "", FontSize = 11 }, Width = 28, Height = 24, Padding = new Thickness(0), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
-        close.Click += (_, _) => { WidgetService.Instance.Remove(_inst.InstanceId); WidgetService.Instance.UnregisterWindow(_inst.InstanceId); this.Close(); };
-
-        var header = new Grid { Height = 26, Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)) };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(title, 0);
-        var btns = new StackPanel { Orientation = Orientation.Horizontal };
-        btns.Children.Add(edit); btns.Children.Add(close);
-        Grid.SetColumn(btns, 1);
-        header.Children.Add(title); header.Children.Add(btns);
-        header.PointerPressed += (s, e) =>
-        {
-            try { var p = e.GetCurrentPoint((UIElement)s); if (!p.Properties.IsLeftButtonPressed) return; var h = WinRT.Interop.WindowNative.GetWindowHandle(this); ReleaseCapture(); SendMessage(h, WM_NCLBUTTONDOWN, new IntPtr(2), IntPtr.Zero); } catch { }
-        };
-
+        // ללא סרגל כותרת/כפתורים - נראה כמו ווידג'ט, לא כמו חלון.
+        // גרירה בכל שטח הווידג'ט; עריכה/הסרה בתפריט קליק-ימני.
         var card = StyleChrome(_inst.Get("style", "glass"), _inst.Accent);
-        card.Padding = new Thickness(10);
+        card.Padding = new Thickness(12);
         card.Child = content;
 
-        var root = new Grid { FlowDirection = FlowDirection.RightToLeft };
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        Grid.SetRow(header, 0); Grid.SetRow(card, 1);
-        root.Children.Add(header); root.Children.Add(card);
+        var flyout = new MenuFlyout();
+        var miEdit = new MenuFlyoutItem { Text = "עריכה והתאמה" };
+        miEdit.Click += async (_, _) => { if (Content is FrameworkElement fe) await WidgetEditor.ShowAsync(fe.XamlRoot, _inst, () => { Build(); Configure(); }); };
+        var miHide = new MenuFlyoutItem { Text = "הסתר (נשמר)" };
+        miHide.Click += (_, _) => { WidgetService.Instance.UnregisterWindow(_inst.InstanceId); this.Close(); };
+        var miRemove = new MenuFlyoutItem { Text = "הסר ווידג'ט" };
+        miRemove.Click += (_, _) => { WidgetService.Instance.Remove(_inst.InstanceId); WidgetService.Instance.UnregisterWindow(_inst.InstanceId); this.Close(); };
+        flyout.Items.Add(miEdit); flyout.Items.Add(miHide);
+        flyout.Items.Add(new MenuFlyoutSeparator()); flyout.Items.Add(miRemove);
+        card.ContextFlyout = flyout;
+
+        card.PointerPressed += (s, e) =>
+        {
+            try
+            {
+                var pp = e.GetCurrentPoint((UIElement)s);
+                if (!pp.Properties.IsLeftButtonPressed) return;
+                var h = WinRT.Interop.WindowNative.GetWindowHandle(this);
+                ReleaseCapture();
+                SendMessage(h, WM_NCLBUTTONDOWN, new IntPtr(2), IntPtr.Zero);
+            }
+            catch { }
+        };
+
+        var root = new Grid { FlowDirection = FlowDirection.RightToLeft, Background = new SolidColorBrush(Colors.Transparent) };
+        root.Children.Add(card);
         try { SystemBackdrop = new DesktopAcrylicBackdrop(); } catch { }
         Content = root;
     }

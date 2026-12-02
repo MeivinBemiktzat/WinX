@@ -160,11 +160,11 @@ public static class WidgetCatalog
         Add("battery_ring", "סוללה (טבעת)", "כלים", 160, 160, (w, l) => BatteryRing(w, l));
 
         // ===== פיד (Live Feed) =====
-        Add("feed_headlines", "כותרות מתחלפות", "פיד", 300, 110, (w, l) => FeedHeadlines(w, l));
-        Add("feed_breaking", "מבזק אחרון", "פיד", 300, 130, (w, l) => FeedBreaking(w, l));
-        Add("feed_top", "חמש הכותרות המובילות", "פיד", 300, 180, (w, l) => FeedTop(w, l));
-        Add("feed_source", "מקור נבחר", "פיד", 300, 180, (w, l) => FeedBySource(w, l));
-        Add("feed_media", "תמונה ומדיה", "פיד", 300, 220, (w, l) => FeedMedia(w, l));
+        Add("feed_headlines", "כותרות מתחלפות", "עדכונים", 300, 110, (w, l) => FeedHeadlines(w, l));
+        Add("feed_breaking", "מבזק אחרון", "עדכונים", 300, 130, (w, l) => FeedBreaking(w, l));
+        Add("feed_top", "חמש הכותרות המובילות", "עדכונים", 300, 180, (w, l) => FeedTop(w, l));
+        Add("feed_source", "מקור נבחר", "עדכונים", 300, 180, (w, l) => FeedBySource(w, l));
+        Add("feed_media", "תמונה ומדיה", "עדכונים", 300, 220, (w, l) => FeedMedia(w, l));
 
         // ===== מזג אוויר (Open-Meteo, ללא מפתח) =====
         Add("weather", "מזג אוויר", "מערכת", 240, 150, (w, l) => Weather(w, l));

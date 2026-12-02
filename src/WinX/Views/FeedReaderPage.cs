@@ -24,8 +24,8 @@ public sealed class FeedReaderPage : ToolPage
 
     protected override void BuildContent(StackPanel root)
     {
-        root.Children.Add(Ui.Info("WinX Live Feed",
-            "מנוע תוכן מרכזי. הוסף מקורות ב\"מרכז הערוצים\", ובחר היכן התוכן יוצג — כאן, בווידג'טים, בחלונית צד, במגש או בהתראות.",
+        root.Children.Add(Ui.Info("עדכונים",
+            "מרכז התוכן מהערוצים הנתמכים. נהל אותם ובחר היכן התוכן יוצג דרך \"מרכז הערוצים\" — כאן, בווידג'טים, בחלונית צד, במגש או בהתראות.",
             InfoBarSeverity.Informational));
 
         var refresh = new Button { Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { new FontIcon { Glyph = "", FontSize = 14 }, new TextBlock { Text = "רענן" } } }, Style = Accent() };

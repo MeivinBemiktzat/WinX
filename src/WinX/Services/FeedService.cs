@@ -1,22 +1,22 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Security.Cryptography;
-using System.ServiceModel.Syndication;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
-using System.Xml;
 using WinX.Models;
 
 namespace WinX.Services;
 
 /// <summary>
-/// מנוע מרכזי לאיסוף תוכן. מופרד לחלוטין מממשקי התצוגה — כל צורת הצגה
-/// (ווידג'טים, חלונית צד, מגש, התראות) צורכת את אותו מנוע.
+/// מנוע תוכן מרכזי. אוסף מערוצי התוכן הנתמכים (ממשקי JSON ציבוריים) בלבד.
+/// מופרד לחלוטין מהתצוגה — כל צורת הצגה צורכת את אותו מנוע.
+/// כל הבקשות הן GET רגילות, זהות לאלו שדפדפן מבצע; ללא התחברות וללא עקיפת חסימות.
 /// </summary>
 public sealed class FeedService
 {
@@ -41,10 +41,11 @@ public sealed class FeedService
 
     private FeedService()
     {
-        _dir = Path.Combine(SettingsService.Instance.DataDirectory, "Feed");
+        _dir = Path.Combine(SettingsService.Instance.DataDirectory, "Content");
         Directory.CreateDirectory(_dir);
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("WinX-LiveFeed/1.0");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) WinX/1.0");
+        _http.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/plain, */*");
         Load();
     }
 
@@ -58,94 +59,55 @@ public sealed class FeedService
         Settings = ReadJson<FeedSettings>("settings.json") ?? new();
         _items = ReadJson<List<FeedItem>>("items.json") ?? new();
         foreach (var it in _items.Where(i => i.IsRead)) _readIds.Add(it.Id);
-        if (Sources.Count == 0) SeedExamples();
+        SyncSupportedSources();
     }
 
     private T? ReadJson<T>(string f)
     {
         try { return File.Exists(P(f)) ? JsonSerializer.Deserialize<T>(File.ReadAllText(P(f))) : default; }
-        catch (Exception ex) { Log.Error("Feed", ex); return default; }
+        catch (Exception ex) { Log.Error("Content", ex); return default; }
     }
 
     public void SaveSources() => Write("sources.json", Sources);
     public void SaveChannels() => Write("channels.json", Channels);
     public void SaveSettings() => Write("settings.json", Settings);
-    private void SaveItems() => Write("items.json", _items.Take(800).ToList());
+    private void SaveItems() => Write("items.json", _items.Take(1000).ToList());
+    private void Write(string f, object o) { try { File.WriteAllText(P(f), JsonSerializer.Serialize(o, _json)); } catch (Exception ex) { Log.Error("Content", ex); } }
 
-    private void Write(string f, object o)
+    /// <summary>מסנכרן את רשימת המקורות לרשימת המקורות הנתמכים בלבד
+    /// (שומר העדפות משתמש כמו מופעל/מוסתר/קטגוריה עבור קיימים).</summary>
+    private void SyncSupportedSources()
     {
-        try { File.WriteAllText(P(f), JsonSerializer.Serialize(o, _json)); } catch (Exception ex) { Log.Error("Feed", ex); }
-    }
-
-    private void SeedExamples()
-    {
-        // תבניות לדוגמה בלבד — המשתמש יכול לערוך/להחליף ולהוסיף מקורות משלו.
-        // כתובות RSS נפוצות של מקורות ציבוריים; אם מקור אינו זמין יסומן כך.
-        Sources.Add(new FeedSource { Name = "ynet - חדשות", Url = "https://www.ynet.co.il/Integration/StoryRss2.xml", SiteUrl = "https://www.ynet.co.il", Category = "חדשות", AccentHex = "#D32F2F" });
-        Sources.Add(new FeedSource { Name = "וואלה! חדשות", Url = "https://rss.walla.co.il/feed/1?type=main", SiteUrl = "https://news.walla.co.il", Category = "חדשות", AccentHex = "#1976D2" });
-        Sources.Add(new FeedSource { Name = "Google News ישראל", Url = "https://news.google.com/rss?hl=he&gl=IL&ceid=IL:he", SiteUrl = "https://news.google.com", Category = "חדשות", AccentHex = "#388E3C" });
+        var defaults = SupportedSources.Build();
+        var map = Sources.ToDictionary(s => s.Id, s => s);
+        var merged = new List<FeedSource>();
+        foreach (var d in defaults)
+        {
+            if (map.TryGetValue(d.Id, out var existing))
+            {
+                // שמירת העדפות משתמש, עדכון שדות המנוע
+                d.Enabled = existing.Enabled;
+                d.Hidden = existing.Hidden;
+                d.MutedUntilIso = existing.MutedUntilIso;
+                if (!string.IsNullOrWhiteSpace(existing.Category)) d.Category = existing.Category;
+                d.LastError = existing.LastError;
+                d.ItemCount = existing.ItemCount;
+            }
+            merged.Add(d);
+        }
+        Sources = merged;
         SaveSources();
     }
 
-    // ================= sources management =================
-    public FeedSource AddSource(string name, string url, string category = "כללי")
-    {
-        var s = new FeedSource { Name = name, Url = url, Category = category };
-        Sources.Add(s); SaveSources();
-        Log.Action("Feed", $"source added '{name}'");
-        return s;
-    }
-
-    public void RemoveSource(FeedSource s) { Sources.Remove(s); SaveSources(); }
+    // ================= sources management (רק ניהול, ללא הוספה חופשית) =================
     public void MuteSource(FeedSource s, TimeSpan dur) { s.MutedUntilIso = DateTime.Now.Add(dur).ToString("o"); SaveSources(); }
     public void UnmuteSource(FeedSource s) { s.MutedUntilIso = null; SaveSources(); }
-
-    /// <summary>זיהוי אוטומטי של כתובת RSS/Atom מתוך כתובת אתר.</summary>
-    public async Task<string?> DiscoverFeedUrlAsync(string pageUrl)
-    {
-        try
-        {
-            if (!pageUrl.StartsWith("http")) pageUrl = "https://" + pageUrl;
-            // אם כבר feed
-            var head = await TryGet(pageUrl);
-            if (head != null && (head.Contains("<rss") || head.Contains("<feed")) && head.TrimStart().StartsWith("<?xml"))
-                return pageUrl;
-
-            var html = head ?? "";
-            var m = Regex.Match(html, "<link[^>]+type=[\"'](?:application/rss\\+xml|application/atom\\+xml)[\"'][^>]*>", RegexOptions.IgnoreCase);
-            if (m.Success)
-            {
-                var href = Regex.Match(m.Value, "href=[\"']([^\"']+)[\"']", RegexOptions.IgnoreCase);
-                if (href.Success)
-                {
-                    var u = href.Groups[1].Value;
-                    if (u.StartsWith("//")) u = "https:" + u;
-                    else if (u.StartsWith("/")) { var b = new Uri(pageUrl); u = $"{b.Scheme}://{b.Host}{u}"; }
-                    else if (!u.StartsWith("http")) u = pageUrl.TrimEnd('/') + "/" + u;
-                    return u;
-                }
-            }
-            // ניסיונות נפוצים
-            foreach (var guess in new[] { "/feed", "/rss", "/feed.xml", "/rss.xml", "/atom.xml" })
-            {
-                try { var b = new Uri(pageUrl); var gu = $"{b.Scheme}://{b.Host}{guess}"; var t = await TryGet(gu); if (t != null && (t.Contains("<rss") || t.Contains("<feed"))) return gu; }
-                catch { }
-            }
-        }
-        catch (Exception ex) { Log.Error("Feed", ex); }
-        return null;
-    }
-
-    private async Task<string?> TryGet(string url)
-    {
-        try { return await _http.GetStringAsync(url); } catch { return null; }
-    }
 
     // ================= refresh =================
     public void StartAutoRefresh()
     {
         _timer?.Dispose();
-        if (!Settings.AutoRefresh) return;
+        if (!Settings.AutoRefresh) { _ = RefreshAllAsync(); return; }
         _timer = new System.Timers.Timer(Math.Max(2, Settings.RefreshMinutes) * 60_000) { AutoReset = true };
         _timer.Elapsed += async (_, _) => await RefreshAllAsync();
         _timer.Start();
@@ -168,18 +130,14 @@ public sealed class FeedService
                     foreach (var it in fetched)
                     {
                         if (_items.Any(x => x.Id == it.Id)) continue;
-                        if (Settings.MergeDuplicates && _items.Any(x => Norm(x.Title) == Norm(it.Title))) continue;
+                        if (Settings.MergeDuplicates && _items.Any(x => Norm(x.Title) == Norm(it.Title) && it.Title.Length > 8)) continue;
                         it.IsRead = _readIds.Contains(it.Id);
                         _items.Add(it); newItems.Add(it);
                     }
                 }
-                catch (Exception ex)
-                {
-                    src.LastError = ex.Message;
-                    Log.Warn("Feed", $"source '{src.Name}' failed: {ex.Message}");
-                }
+                catch (Exception ex) { src.LastError = ex.Message; Log.Warn("Content", $"'{src.Name}' failed: {ex.Message}"); }
             }
-            _items = _items.OrderByDescending(i => i.Published).Take(800).ToList();
+            _items = _items.OrderByDescending(i => i.Published).Take(1000).ToList();
             SaveSources(); SaveItems();
         }
         finally { _refreshing = false; }
@@ -190,57 +148,123 @@ public sealed class FeedService
 
     private async Task<List<FeedItem>> FetchSourceAsync(FeedSource src)
     {
-        var list = new List<FeedItem>();
-        var xml = await _http.GetStringAsync(src.Url);
-        using var reader = XmlReader.Create(new StringReader(xml), new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, MaxCharactersInDocument = 8_000_000 });
-        var feed = SyndicationFeed.Load(reader);
-        if (feed == null) return list;
-        foreach (var item in feed.Items.Take(40))
+        var body = await _http.GetStringAsync(src.Url);
+        using var doc = JsonDocument.Parse(body);
+        return src.Platform switch
         {
-            var link = item.Links.FirstOrDefault(l => l.RelationshipType is null or "alternate")?.Uri?.ToString()
-                       ?? item.Links.FirstOrDefault()?.Uri?.ToString() ?? "";
-            var summary = StripHtml(item.Summary?.Text ?? (item.Content as TextSyndicationContent)?.Text ?? "");
-            var fi = new FeedItem
-            {
-                SourceId = src.Id,
-                SourceName = src.Name,
-                Category = src.Category,
-                Title = StripHtml(item.Title?.Text ?? "(ללא כותרת)").Trim(),
-                Summary = summary.Length > 400 ? summary[..400] + "…" : summary,
-                Link = link,
-                Published = item.PublishDate.LocalDateTime > new DateTime(2000, 1, 1) ? item.PublishDate.LocalDateTime : (item.LastUpdatedTime.LocalDateTime > new DateTime(2000, 1, 1) ? item.LastUpdatedTime.LocalDateTime : DateTime.Now),
-                ImageUrl = ExtractImage(item)
-            };
-            fi.Id = Hash(fi.Link.Length > 0 ? fi.Link : fi.SourceId + fi.Title);
-            list.Add(fi);
+            "hateder" => ParseHateder(doc.RootElement, src),
+            "authenti" => ParseAuthenti(doc.RootElement, src),
+            "emess" => ParseEmess(doc.RootElement, src),
+            "hmnews" => ParseHmnews(doc.RootElement, src),
+            _ => ParseChat(doc.RootElement, src),
+        };
+    }
+
+    private static JsonElement? Arr(JsonElement root, string prop)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root;
+        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty(prop, out var a) && a.ValueKind == JsonValueKind.Array) return a;
+        return null;
+    }
+
+    private List<FeedItem> ParseChat(JsonElement root, FeedSource src)
+    {
+        var list = new List<FeedItem>();
+        var arr = Arr(root, "messages");
+        if (arr == null) return list;
+        var origin = Origin(src.Url);
+        foreach (var el in arr.Value.EnumerateArray().Take(40))
+        {
+            if (GetBool(el, "deleted")) continue;
+            var text = GetStr(el, "text");
+            if (string.IsNullOrWhiteSpace(text)) continue;
+            var (title, summary, img) = ParseMarkdown(text, origin);
+            list.Add(Make(src, Id(el), title, summary, img, GetTime(el, "timestamp", "ts", "time")));
         }
         return list;
     }
 
-    private static string? ExtractImage(SyndicationItem item)
+    private List<FeedItem> ParseHateder(JsonElement root, FeedSource src)
     {
-        // enclosure
-        var enc = item.Links.FirstOrDefault(l => l.RelationshipType == "enclosure" && (l.MediaType?.StartsWith("image") ?? false));
-        if (enc != null) return enc.Uri?.ToString();
-        // media:content / media:thumbnail
-        foreach (var ext in item.ElementExtensions)
+        var list = new List<FeedItem>();
+        var arr = Arr(root, "messages");
+        if (arr == null) return list;
+        var origin = Origin(src.Url);
+        foreach (var el in arr.Value.EnumerateArray().Take(40))
         {
-            try
-            {
-                var el = ext.GetObject<XmlElement>();
-                if ((el.LocalName == "content" || el.LocalName == "thumbnail") && el.Attributes["url"] != null)
-                    return el.Attributes["url"]!.Value;
-                var inner = el.GetElementsByTagName("*");
-                foreach (XmlNode n in inner)
-                    if ((n.LocalName == "content" || n.LocalName == "thumbnail") && n.Attributes?["url"] != null)
-                        return n.Attributes["url"]!.Value;
-            }
-            catch { }
+            var text = GetStr(el, "text");
+            var lead = GetStr(el, "lead");
+            if (string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(lead)) continue;
+            var (title, summary, img) = ParseMarkdown(string.IsNullOrWhiteSpace(text) ? lead : text, origin);
+            if (!string.IsNullOrWhiteSpace(lead)) title = Clean(lead);
+            var media = GetStr(el, "media");
+            var mediaUrl = GetStr(el, "media_url");
+            if (media == "image" && !string.IsNullOrEmpty(mediaUrl)) img = mediaUrl;
+            list.Add(Make(src, Id(el), title, summary, img, GetTime(el, "ts", "time", "timestamp")));
         }
-        // first <img> in content/summary
-        var html = (item.Content as TextSyndicationContent)?.Text ?? item.Summary?.Text ?? "";
-        var m = Regex.Match(html, "<img[^>]+src=[\"']([^\"']+)[\"']", RegexOptions.IgnoreCase);
-        return m.Success ? m.Groups[1].Value : null;
+        return list;
+    }
+
+    private List<FeedItem> ParseAuthenti(JsonElement root, FeedSource src)
+    {
+        var list = new List<FeedItem>();
+        var arr = Arr(root, "messages");
+        if (arr == null) return list;
+        foreach (var el in arr.Value.EnumerateArray().Take(50))
+        {
+            var desc = GetStr(el, "description");
+            if (string.IsNullOrWhiteSpace(desc)) desc = GetStr(el, "title");
+            var (title, summary, _) = ParseMarkdown(desc, "");
+            list.Add(Make(src, Id(el), title, summary, null, GetTime(el, "created_at")));
+        }
+        return list;
+    }
+
+    private List<FeedItem> ParseEmess(JsonElement root, FeedSource src)
+    {
+        var list = new List<FeedItem>();
+        var arr = Arr(root, "feed");
+        if (arr == null) return list;
+        foreach (var el in arr.Value.EnumerateArray().Take(50))
+        {
+            var content = GetStr(el, "content");
+            if (string.IsNullOrWhiteSpace(content)) continue;
+            var (title, summary, img) = ParseMarkdown(content, "");
+            list.Add(Make(src, Id(el), title, summary, img, GetTime(el, "date")));
+        }
+        return list;
+    }
+
+    private List<FeedItem> ParseHmnews(JsonElement root, FeedSource src)
+    {
+        var list = new List<FeedItem>();
+        if (root.ValueKind != JsonValueKind.Array) return list;
+        foreach (var el in root.EnumerateArray().Take(30))
+        {
+            string t = "";
+            if (el.TryGetProperty("title", out var tt) && tt.ValueKind == JsonValueKind.Object) t = GetStr(tt, "rendered");
+            if (string.IsNullOrWhiteSpace(t)) continue;
+            var (title, summary, _) = ParseMarkdown(System.Net.WebUtility.HtmlDecode(Regex.Replace(t, "<[^>]+>", " ")), "");
+            var link = GetStr(el, "link");
+            var item = Make(src, Id(el), title, summary, null, GetTime(el, "date", "date_gmt"));
+            if (!string.IsNullOrEmpty(link)) item.Link = link;
+            list.Add(item);
+        }
+        return list;
+    }
+
+    private FeedItem Make(FeedSource src, string rawId, string title, string summary, string? img, DateTime time)
+    {
+        var fi = new FeedItem
+        {
+            SourceId = src.Id, SourceName = src.Name, Category = src.Category,
+            Title = string.IsNullOrWhiteSpace(title) ? "(ללא כותרת)" : title,
+            Summary = summary.Length > 500 ? summary[..500] + "…" : summary,
+            Link = string.IsNullOrEmpty(src.SiteUrl) ? src.Url : src.SiteUrl,
+            ImageUrl = img, Published = time
+        };
+        fi.Id = Hash(src.Id + ":" + rawId);
+        return fi;
     }
 
     // ================= queries =================
@@ -248,10 +272,10 @@ public sealed class FeedService
         IEnumerable<string>? keywords = null, string? search = null, bool savedOnly = false, bool unreadOnly = false)
     {
         IEnumerable<FeedItem> q = _items;
-        var hiddenIds = Sources.Where(s => s.Hidden || s.IsMuted).Select(s => s.Id).ToHashSet();
-        q = q.Where(i => !hiddenIds.Contains(i.SourceId));
+        var hidden = Sources.Where(s => s.Hidden || s.IsMuted).Select(s => s.Id).ToHashSet();
+        q = q.Where(i => !hidden.Contains(i.SourceId));
         if (Settings.BlockedWords.Count > 0)
-            q = q.Where(i => !Settings.BlockedWords.Any(b => b.Length > 0 && i.Title.Contains(b, StringComparison.OrdinalIgnoreCase)));
+            q = q.Where(i => !Settings.BlockedWords.Any(b => b.Length > 0 && (i.Title.Contains(b, StringComparison.OrdinalIgnoreCase) || i.Summary.Contains(b, StringComparison.OrdinalIgnoreCase))));
         if (sourceIds != null) { var set = sourceIds.ToHashSet(); q = q.Where(i => set.Contains(i.SourceId)); }
         if (categories != null) { var set = categories.ToHashSet(); q = q.Where(i => set.Contains(i.Category)); }
         if (keywords != null) { var kw = keywords.Where(k => k.Length > 0).ToList(); if (kw.Count > 0) q = q.Where(i => kw.Any(k => i.Title.Contains(k, StringComparison.OrdinalIgnoreCase) || i.Summary.Contains(k, StringComparison.OrdinalIgnoreCase))); }
@@ -271,50 +295,65 @@ public sealed class FeedService
     public void MarkAllRead() { foreach (var i in _items) { i.IsRead = true; _readIds.Add(i.Id); } SaveItems(); Updated?.Invoke(this, EventArgs.Empty); }
     public void ToggleSaved(FeedItem it) { it.IsSaved = !it.IsSaved; SaveItems(); }
 
-    // ================= import / export =================
-    public string ExportOpml()
+    // ================= markdown / helpers =================
+    private static (string title, string summary, string? img) ParseMarkdown(string text, string origin)
     {
-        var sb = new StringBuilder();
-        sb.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
-        sb.AppendLine("<opml version=\"1.0\"><head><title>WinX Live Feed</title></head><body>");
-        foreach (var s in Sources)
-            sb.AppendLine($"  <outline text=\"{Esc(s.Name)}\" title=\"{Esc(s.Name)}\" type=\"rss\" xmlUrl=\"{Esc(s.Url)}\" category=\"{Esc(s.Category)}\" />");
-        sb.AppendLine("</body></opml>");
-        return sb.ToString();
-    }
-
-    public int ImportOpml(string opml)
-    {
-        int n = 0;
-        try
+        string? img = null;
+        var m = Regex.Match(text, @"\[!?image-embedded[^\]]*\]\(([^)\s#]+)", RegexOptions.IgnoreCase);
+        if (m.Success)
         {
-            var doc = new XmlDocument(); doc.LoadXml(opml);
-            foreach (XmlNode o in doc.GetElementsByTagName("outline"))
-            {
-                var url = o.Attributes?["xmlUrl"]?.Value;
-                if (string.IsNullOrEmpty(url) || Sources.Any(s => s.Url == url)) continue;
-                Sources.Add(new FeedSource
-                {
-                    Name = o.Attributes?["text"]?.Value ?? o.Attributes?["title"]?.Value ?? url,
-                    Url = url,
-                    Category = o.Attributes?["category"]?.Value ?? "כללי"
-                });
-                n++;
-            }
-            if (n > 0) SaveSources();
+            img = m.Groups[1].Value;
+            if (img.StartsWith("/") && !string.IsNullOrEmpty(origin)) img = origin + img;
         }
-        catch (Exception ex) { Log.Error("Feed", ex); }
-        return n;
+        // הסרת כל קישורי המדיה המוטבעים
+        text = Regex.Replace(text, @"\[!?(?:image|video|audio|quote)-embedded[^\]]*\]\([^)]*\)", " ", RegexOptions.IgnoreCase);
+        text = Clean(text);
+        var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+        string title = lines.Count > 0 ? lines[0] : text;
+        string summary = lines.Count > 1 ? string.Join(" ", lines.Skip(1)) : (title.Length > 80 ? title : "");
+        if (title.Length > 160) { summary = title.Length > 160 ? title + (summary.Length > 0 ? " " + summary : "") : summary; title = title[..160] + "…"; }
+        return (title, summary, img);
     }
 
-    // ================= helpers =================
-    private static string Norm(string s) => Regex.Replace(s.ToLowerInvariant(), "[^a-zא-ת0-9]", "");
-    private static string StripHtml(string s) => WebUtilityDecode(Regex.Replace(s ?? "", "<[^>]+>", " ")).Replace("&nbsp;", " ").Trim();
-    private static string WebUtilityDecode(string s) { try { return System.Net.WebUtility.HtmlDecode(s); } catch { return s; } }
-    private static string Esc(string s) => System.Security.SecurityElement.Escape(s) ?? s;
-    private static string Hash(string s)
+    private static string Clean(string s)
     {
-        var b = SHA1.HashData(Encoding.UTF8.GetBytes(s));
-        return Convert.ToHexString(b)[..16];
+        if (string.IsNullOrEmpty(s)) return "";
+        s = Regex.Replace(s, @"\[([^\]]+)\]\([^)]*\)", "$1"); // links -> text
+        s = s.Replace("**", "").Replace("__", "");
+        s = Regex.Replace(s, @"(?<!\w)[*_](.+?)[*_](?!\w)", "$1"); // bold/italic markers
+        s = System.Net.WebUtility.HtmlDecode(s);
+        s = Regex.Replace(s, @"[ \t]+", " ");
+        return s.Trim();
     }
+
+    private static string GetStr(JsonElement el, string prop)
+        => el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+    private static bool GetBool(JsonElement el, string prop)
+        => el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.True;
+    private static string Id(JsonElement el)
+    {
+        if (el.TryGetProperty("id", out var v))
+            return v.ValueKind == JsonValueKind.Number ? v.GetRawText() : (v.GetString() ?? Guid.NewGuid().ToString("N")[..8]);
+        return Guid.NewGuid().ToString("N")[..8];
+    }
+    private static DateTime GetTime(JsonElement el, params string[] props)
+    {
+        foreach (var p in props)
+        {
+            if (el.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.String)
+            {
+                var s = v.GetString();
+                if (DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dto))
+                    return dto.LocalDateTime;
+                if (DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
+                    return dt;
+            }
+            if (el.TryGetProperty(p, out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetInt64(out var unix))
+                return DateTimeOffset.FromUnixTimeSeconds(unix > 9_999_999_999 ? unix / 1000 : unix).LocalDateTime;
+        }
+        return DateTime.Now;
+    }
+    private static string Origin(string url) { try { var u = new Uri(url); return $"{u.Scheme}://{u.Host}"; } catch { return ""; } }
+    private static string Norm(string s) => Regex.Replace(s.ToLowerInvariant(), "[^a-zא-ת0-9]", "");
+    private static string Hash(string s) => Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(s)))[..16];
 }

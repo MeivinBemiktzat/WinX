@@ -10,6 +10,9 @@ public sealed class FeedSource
     public string Name { get; set; } = "";
     public string Url { get; set; } = "";
     public string SiteUrl { get; set; } = "";
+    public string Platform { get; set; } = "chat";
+    public string Variant { get; set; } = "thechats";
+    public string Logo { get; set; } = "";
     public string Category { get; set; } = "כללי";
     public bool Enabled { get; set; } = true;
     public bool Hidden { get; set; } = false;

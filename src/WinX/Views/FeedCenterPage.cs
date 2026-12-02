@@ -61,32 +61,13 @@ public sealed class FeedCenterPage : ToolPage
     // ===================== מקורות =====================
     private void Sources()
     {
-        var urlBox = new TextBox { PlaceholderText = "הדבק כתובת אתר או RSS...", Width = 320 };
-        var nameBox = new TextBox { PlaceholderText = "שם (אופציונלי)", Width = 180 };
-        var add = new Button { Content = "הוסף מקור", Style = Accent() };
-        var status = new TextBlock { Opacity = 0.7 };
-        add.Click += async (_, _) =>
-        {
-            var input = urlBox.Text.Trim();
-            if (input.Length == 0) return;
-            status.Text = "מזהה עדכונים...";
-            var feedUrl = await _svc.DiscoverFeedUrlAsync(input);
-            if (feedUrl == null) { status.Text = "לא נמצא עדכון RSS/Atom בכתובת הזו. נסה כתובת RSS ישירה."; return; }
-            var name = nameBox.Text.Trim().Length > 0 ? nameBox.Text.Trim() : new Uri(feedUrl).Host;
-            _svc.AddSource(name, feedUrl);
-            urlBox.Text = ""; nameBox.Text = ""; status.Text = "נוסף! מרענן...";
-            await _svc.RefreshAllAsync();
-            RenderTab();
-        };
-        _content.Children.Add(Ui.Card(new StackPanel { Spacing = 8, Children = {
-            new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { urlBox, nameBox, add } },
-            status
-        }}, "הוספת מקור (עם זיהוי אוטומטי)"));
+        var refresh = new Button { Content = "רענן עכשיו", Style = Accent() };
+        refresh.Click += async (_, _) => { await _svc.RefreshAllAsync(); RenderTab(); };
+        _content.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { refresh } });
 
         var panel = new StackPanel { Spacing = 6 };
-        if (_svc.Sources.Count == 0) panel.Children.Add(new TextBlock { Text = "אין מקורות.", Opacity = 0.6 });
         foreach (var s in _svc.Sources.ToList()) panel.Children.Add(SourceRow(s));
-        _content.Children.Add(Ui.Card(panel, "מקורות"));
+        _content.Children.Add(Ui.Card(panel, "ערוצים נתמכים"));
     }
 
     private Border SourceRow(FeedSource s)
@@ -112,12 +93,10 @@ public sealed class FeedCenterPage : ToolPage
         hide.Click += (_, _) => { s.Hidden = !s.Hidden; _svc.SaveSources(); RenderTab(); };
         var mute = new Button { Content = s.IsMuted ? "בטל השתקה" : "השתק לשעה" };
         mute.Click += (_, _) => { if (s.IsMuted) _svc.UnmuteSource(s); else _svc.MuteSource(s, TimeSpan.FromHours(1)); RenderTab(); };
-        var del = new Button { Content = "מחק" };
-        del.Click += (_, _) => { _svc.RemoveSource(s); RenderTab(); };
         var openSite = new Button { Content = "פתח אתר" };
         openSite.Click += (_, _) => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(string.IsNullOrEmpty(s.SiteUrl) ? s.Url : s.SiteUrl) { UseShellExecute = true }); } catch { } };
         sp.Children.Add(catBox);
-        sp.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { hide, mute, openSite, del } });
+        sp.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { hide, mute, openSite } });
         return Ui.Card(sp);
     }
 
@@ -212,67 +191,5 @@ public sealed class FeedCenterPage : ToolPage
         var merge = new ToggleSwitch { Header = "איחוד ידיעות כפולות", IsOn = set.MergeDuplicates };
         merge.Toggled += (_, _) => { set.MergeDuplicates = merge.IsOn; _svc.SaveSettings(); };
         _content.Children.Add(Ui.Card(new StackPanel { Spacing = 10, Children = { blocked, merge } }, "סינון"));
-
-        // ייבוא/ייצוא
-        var export = new Button { Content = "ייצא רשימת מקורות (OPML)" };
-        export.Click += async (_, _) =>
-        {
-            var box = new TextBox { Text = _svc.ExportOpml(), AcceptsReturn = true, Height = 220, IsReadOnly = true, TextWrapping = TextWrapping.Wrap };
-            var copy = new Button { Content = "העתק" }; copy.Click += (_, _) => Ui.CopyToClipboard(box.Text);
-            await new ContentDialog { Title = "ייצוא OPML", Content = new StackPanel { Spacing = 8, Children = { box, copy } }, CloseButtonText = "סגור", XamlRoot = XamlRoot }.ShowAsync();
-        };
-        var import = new Button { Content = "ייבא OPML" };
-        import.Click += async (_, _) =>
-        {
-            var box = new TextBox { PlaceholderText = "הדבק OPML...", AcceptsReturn = true, Height = 220, TextWrapping = TextWrapping.Wrap };
-            var dlg = new ContentDialog { Title = "ייבוא OPML", Content = box, PrimaryButtonText = "ייבא", CloseButtonText = "ביטול", XamlRoot = XamlRoot };
-            if (await dlg.ShowAsync() == ContentDialogResult.Primary) { int n = _svc.ImportOpml(box.Text); await Msg($"יובאו {n} מקורות."); RenderTab(); }
-        };
-        _content.Children.Add(Ui.Card(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { export, import } }, "ייבוא וייצוא"));
-
-        // אזור / Widget Board רשמי
-        _content.Children.Add(RegionCard());
     }
-
-    private Border RegionCard()
-    {
-        var sp = new StackPanel { Spacing = 10 };
-        sp.Children.Add(new TextBlock
-        {
-            Text = "שילוב ב-Widget Board הרשמי של Windows זמין רשמית רק באזורי EEA (האיחוד האירופי). WinX Live Feed פועל במלואו בלי זה. כאופציה ניסיונית, ניתן לשנות את הגדרת האזור של Windows ל-EEA כדי לבדוק אם הלוח הרשמי נפתח.",
-            Opacity = 0.85, TextWrapping = TextWrapping.Wrap
-        });
-        var (iso, _) = RegionService.GetCurrent();
-        var cur = new TextBlock { Text = $"אזור נוכחי: {(string.IsNullOrEmpty(iso) ? "לא ידוע" : iso)}", Opacity = 0.7, FontSize = 12 };
-        sp.Children.Add(cur);
-
-        var apply = new Button { Content = "שנה אזור ל-EEA (דורש אישור)" };
-        apply.Click += async (_, _) =>
-        {
-            var warn = new TextBlock
-            {
-                Text = "פעולה זו תשנה את הגדרת המדינה/אזור של Windows לאירלנד (EEA).\n\n" +
-                       "• זו הגדרת משתמש רגילה (כמו ב'הגדרות ← שעה ושפה ← אזור'), ואינה נוגעת בקבצי מערכת מוגנים.\n" +
-                       "• עלולה להשפיע על חנות Windows, מטבע והגדרות אזוריות אחרות.\n" +
-                       "• הערך הקודם מגובה, וניתן לשחזר בלחיצה.\n" +
-                       "• ניסיוני: ייתכן שלא יפתח את ה-Widget Board בכל גרסת Windows, וייתכן שיידרש ניתוק/הפעלה מחדש.\n\n" +
-                       "להמשיך?",
-                TextWrapping = TextWrapping.Wrap
-            };
-            var dlg = new ContentDialog { Title = "שינוי אזור Windows", Content = warn, PrimaryButtonText = "כן, שנה", CloseButtonText = "ביטול", DefaultButton = ContentDialogButton.Close, XamlRoot = XamlRoot };
-            if (await dlg.ShowAsync() == ContentDialogResult.Primary)
-            {
-                var ok = RegionService.SetEea();
-                await Msg(ok ? "האזור שונה ל-EEA. ייתכן שיידרש ניתוק/הפעלה מחדש. ניתן לשחזר בכל עת." : "השינוי נכשל.");
-                RenderTab();
-            }
-        };
-        var revert = new Button { Content = "שחזר אזור קודם" };
-        revert.Click += async (_, _) => { var ok = RegionService.Revert(); await Msg(ok ? "האזור הקודם שוחזר." : "אין גיבוי לשחזור."); RenderTab(); };
-        sp.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { apply, revert } });
-        return Ui.Card(sp, "Widget Board רשמי / אזור (ניסיוני)");
-    }
-
-    private System.Threading.Tasks.Task Msg(string m)
-        => new ContentDialog { Title = "WinX", Content = new TextBlock { Text = m, TextWrapping = TextWrapping.Wrap }, CloseButtonText = "סגור", XamlRoot = XamlRoot }.ShowAsync().AsTask();
 }

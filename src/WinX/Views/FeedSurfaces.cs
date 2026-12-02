@@ -22,7 +22,7 @@ public sealed class FeedSidePanelWindow : Window
 
     public FeedSidePanelWindow()
     {
-        Title = "WinX Live Feed";
+        Title = "עדכונים";
         BuildUi();
         Configure();
         FeedService.Instance.Updated += OnUpdated;
@@ -70,7 +70,7 @@ public sealed class FeedSidePanelWindow : Window
             int x = FeedService.Instance.Settings.SidePanelEdge == "left" ? 0 : sw - w;
             AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(x, 20, w, h));
         }
-        catch (Exception ex) { Log.Error("Feed", ex); }
+        catch (Exception ex) { Log.Error("Content", ex); }
     }
 
     private void Render()
@@ -99,7 +99,7 @@ public sealed class FeedSidePanelWindow : Window
 public static class FeedSidePanel
 {
     private static FeedSidePanelWindow? _win;
-    public static void Open() { Close(); try { _win = new FeedSidePanelWindow(); _win.Activate(); } catch (Exception ex) { Log.Error("Feed", ex); } }
+    public static void Open() { Close(); try { _win = new FeedSidePanelWindow(); _win.Activate(); } catch (Exception ex) { Log.Error("Content", ex); } }
     public static void Close() { try { _win?.Close(); } catch { } _win = null; }
     public static void RestoreOnStartup() { if (FeedService.Instance.Settings.SidePanelEnabled) Open(); }
 }
