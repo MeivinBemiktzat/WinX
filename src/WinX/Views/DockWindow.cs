@@ -29,30 +29,48 @@ public sealed class DockWindow : Window
     private void BuildUi()
     {
         var cfg = DockService.Instance.Config;
+        bool vertical = cfg.Position is "left" or "right";
         var panel = new StackPanel
         {
-            Orientation = cfg.Position is "left" or "right" ? Orientation.Vertical : Orientation.Horizontal,
-            Spacing = 8,
+            Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal,
+            Spacing = 6,
             Padding = new Thickness(10),
             HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            FlowDirection = FlowDirection.RightToLeft
         };
 
         foreach (var item in cfg.Items)
             panel.Children.Add(BuildDockButton(item, cfg.IconSize));
 
         if (cfg.Items.Count == 0)
-            panel.Children.Add(new TextBlock { Text = "הוסף תוכנות ל-Dock מתוך WinX", Opacity = 0.7, Margin = new Thickness(8) });
+            panel.Children.Add(new TextBlock
+            {
+                Text = "הוסף תוכנות ל-Dock",
+                Foreground = new SolidColorBrush(Color.FromArgb(230, 235, 235, 240)),
+                Opacity = 0.85,
+                Margin = new Thickness(10),
+                VerticalAlignment = VerticalAlignment.Center,
+                FlowDirection = FlowDirection.RightToLeft
+            });
 
-        var border = new Border
+        // רקע זכוכית: שכבת צבע חצי-שקופה עם מסגרת עדינה וצל
+        var inner = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(210, 32, 32, 36)),
-            CornerRadius = new CornerRadius(16),
+            Background = new SolidColorBrush(Color.FromArgb(185, 28, 28, 34)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(20),
             Child = panel,
-            Margin = new Thickness(8)
+            Margin = new Thickness(10),
+            Shadow = new ThemeShadow(),
+            Translation = new System.Numerics.Vector3(0, 0, 32)
         };
+
         var root = new Grid { Background = new SolidColorBrush(Colors.Transparent) };
-        root.Children.Add(border);
+        root.FlowDirection = FlowDirection.RightToLeft;
+        root.Children.Add(inner);
+        try { SystemBackdrop = new Microsoft.UI.Xaml.Media.DesktopAcrylicBackdrop(); } catch { }
         Content = root;
     }
 
@@ -60,25 +78,26 @@ public sealed class DockWindow : Window
     {
         var btn = new Button
         {
-            Width = size + 12,
-            Height = size + 12,
-            Padding = new Thickness(4),
+            Width = size + 16,
+            Height = size + 16,
+            Padding = new Thickness(6),
             Background = new SolidColorBrush(Colors.Transparent),
             BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(10)
+            CornerRadius = new CornerRadius(14)
         };
         ToolTipService.SetToolTip(btn, System.IO.Path.GetFileNameWithoutExtension(path));
 
         var png = IconUtil.GetAppIconPng(path);
         if (png != null)
         {
-            try
-            {
-                btn.Content = new Image { Source = new BitmapImage(new Uri(png)), Width = size, Height = size };
-            }
-            catch { btn.Content = new FontIcon { Glyph = "" }; }
+            try { btn.Content = new Image { Source = new BitmapImage(new Uri(png)), Width = size, Height = size }; }
+            catch { btn.Content = new FontIcon { Glyph = "", FontSize = size * 0.6 }; }
         }
-        else btn.Content = new FontIcon { Glyph = "" };
+        else btn.Content = new FontIcon { Glyph = "", FontSize = size * 0.6 };
+
+        // אנימציית ריחוף עדינה
+        btn.PointerEntered += (_, _) => Scale(btn, 1.18f);
+        btn.PointerExited += (_, _) => Scale(btn, 1.0f);
 
         btn.Click += (_, _) =>
         {
@@ -86,6 +105,12 @@ public sealed class DockWindow : Window
             catch (Exception ex) { Log.Error("Dock", ex); }
         };
         return btn;
+    }
+
+    private static void Scale(FrameworkElement el, float s)
+    {
+        el.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+        el.RenderTransform = new ScaleTransform { ScaleX = s, ScaleY = s };
     }
 
     private void ConfigurePresenter()

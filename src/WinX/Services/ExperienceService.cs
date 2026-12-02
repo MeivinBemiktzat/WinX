@@ -72,6 +72,7 @@ public sealed class ExperienceService
         public int SearchMode = 1;
         public bool DockEnabled;
         public string DockPosition = "bottom";
+        public string Wallpaper = "";
         public bool HasData;
     }
 
@@ -85,6 +86,7 @@ public sealed class ExperienceService
             Backdrop = SettingsService.Instance.Settings.BackdropMaterial,
             DockEnabled = DockService.Instance.Config.Enabled,
             DockPosition = DockService.Instance.Config.Position,
+            Wallpaper = WallpaperService.GetCurrentWallpaper() ?? "",
             HasData = true
         };
         foreach (var n in new[] { "TaskbarAl", "TaskbarDa", "ShowTaskViewButton", "ShowSecondsInSystemClock", "TaskbarSmallIcons" })
@@ -115,6 +117,8 @@ public sealed class ExperienceService
         DockService.Instance.Save();
         if (e.DockEnabled) openDock?.Invoke(); else closeDock?.Invoke();
 
+        ApplyWallpaper(e.Id);
+
         RestartExplorer();
         Log.Action("Experience", $"applied '{e.Name}'");
     }
@@ -141,6 +145,9 @@ public sealed class ExperienceService
             DockService.Instance.Save();
             if (s.DockEnabled) openDock?.Invoke(); else closeDock?.Invoke();
 
+            if (!string.IsNullOrWhiteSpace(s.Wallpaper) && File.Exists(s.Wallpaper))
+                WallpaperService.SetWallpaper(s.Wallpaper);
+
             RestartExplorer();
             Log.Action("Experience", "reverted to snapshot");
             return true;
@@ -157,6 +164,21 @@ public sealed class ExperienceService
     private static void WriteDword(string path, string name, int val)
     {
         try { using var k = Registry.CurrentUser.CreateSubKey(path); k?.SetValue(name, val, RegistryValueKind.DWord); }
+        catch (Exception ex) { Log.Error("Experience", ex); }
+    }
+
+    private void ApplyWallpaper(string id)
+    {
+        try
+        {
+            var src = Path.Combine(AppContext.BaseDirectory, "Assets", "Wallpapers", id + ".jpg");
+            if (!File.Exists(src)) return;
+            var dir = Path.Combine(SettingsService.Instance.DataDirectory, "Wallpapers");
+            Directory.CreateDirectory(dir);
+            var dst = Path.Combine(dir, id + ".jpg");
+            File.Copy(src, dst, true);
+            WallpaperService.SetWallpaper(dst);
+        }
         catch (Exception ex) { Log.Error("Experience", ex); }
     }
 

@@ -20,9 +20,14 @@ public sealed class BatchRenamePage : ToolPage
     private readonly TextBox _find = new() { Header = "מצא", Width = 170 };
     private readonly TextBox _replace = new() { Header = "החלף ב", Width = 170 };
     private readonly NumberBox _start = new() { Header = "התחל ממספר", Value = 1, Width = 150, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+    private readonly ComboBox _transform = new() { Header = "שינוי אותיות", MinWidth = 160 };
 
     protected override void BuildContent(StackPanel root)
     {
+        root.Children.Add(Ui.Info("שינוי שם באצווה",
+            "בחר קבצים, בחר תבנית מהירה או בנה כלל משלך, וראה תצוגה מקדימה חיה לפני הביצוע. אסימונים: {name} שם, {n} מספר, {nn}/{nnn} מספר עם אפסים, {ext} סיומת, {date} תאריך.",
+            InfoBarSeverity.Informational));
+
         var pick = new Button { Content = "בחר קבצים" };
         pick.Click += async (_, _) =>
         {
@@ -32,21 +37,43 @@ public sealed class BatchRenamePage : ToolPage
         };
         root.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { pick, _count } });
 
+        // תבניות מהירות
+        _transform.Items.Add("ללא"); _transform.Items.Add("אותיות קטנות"); _transform.Items.Add("אותיות גדולות"); _transform.Items.Add("רישיות בתחילת מילה");
+        _transform.SelectedIndex = 0;
+        _transform.SelectionChanged += (_, _) => UpdatePreview();
+
+        var presets = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        presets.Children.Add(Preset("מספור 001", () => { _pattern.Text = "{nnn}"; _start.Value = 1; }));
+        presets.Children.Add(Preset("שם + מספר", () => { _pattern.Text = "{name}_{nn}"; _start.Value = 1; }));
+        presets.Children.Add(Preset("הוסף קידומת", () => _pattern.Text = "חדש_{name}"));
+        presets.Children.Add(Preset("הוסף סיומת לשם", () => _pattern.Text = "{name}_גיבוי"));
+        presets.Children.Add(Preset("החלף רווחים ב-_", () => { _find.Text = " "; _replace.Text = "_"; }));
+        presets.Children.Add(Preset("איפוס", () => { _pattern.Text = "{name}"; _find.Text = ""; _replace.Text = ""; _transform.SelectedIndex = 0; }));
+
         _pattern.TextChanged += (_, _) => UpdatePreview();
         _find.TextChanged += (_, _) => UpdatePreview();
         _replace.TextChanged += (_, _) => UpdatePreview();
         _start.ValueChanged += (_, _) => UpdatePreview();
 
         var opts = new StackPanel { Spacing = 10 };
+        opts.Children.Add(new TextBlock { Text = "תבניות מהירות:", Opacity = 0.7 });
+        opts.Children.Add(presets);
         opts.Children.Add(_pattern);
-        opts.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _find, _replace, _start } });
+        opts.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _find, _replace, _start, _transform } });
         root.Children.Add(Ui.Card(opts, "כללי שינוי"));
 
-        root.Children.Add(Ui.Card(_preview, "תצוגה מקדימה"));
+        root.Children.Add(Ui.Card(_preview, "תצוגה מקדימה (לפני  ←  אחרי)"));
 
         var apply = new Button { Content = "בצע שינוי שם" };
         apply.Click += async (_, _) => await Apply();
         root.Children.Add(apply);
+    }
+
+    private Button Preset(string label, Action apply)
+    {
+        var b = new Button { Content = label };
+        b.Click += (_, _) => { apply(); UpdatePreview(); };
+        return b;
     }
 
     private IEnumerable<(string from, string to)> ComputeNames()
@@ -58,8 +85,17 @@ public sealed class BatchRenamePage : ToolPage
             string name = Path.GetFileNameWithoutExtension(f);
             string ext = Path.GetExtension(f).TrimStart('.');
             if (!string.IsNullOrEmpty(_find.Text)) name = name.Replace(_find.Text, _replace.Text ?? "");
+            name = _transform.SelectedIndex switch
+            {
+                1 => name.ToLowerInvariant(),
+                2 => name.ToUpperInvariant(),
+                3 => System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(name.ToLowerInvariant()),
+                _ => name
+            };
             string newName = _pattern.Text
                 .Replace("{name}", name)
+                .Replace("{nnn}", n.ToString("D3"))
+                .Replace("{nn}", n.ToString("D2"))
                 .Replace("{n}", n.ToString())
                 .Replace("{ext}", ext)
                 .Replace("{date}", DateTime.Now.ToString("yyyyMMdd"));
@@ -104,13 +140,13 @@ public sealed class AutomationPage : ToolPage
 
         // גיבוי תיקייה מתוזמן
         var srcBox = new TextBox { Header = "תיקיית מקור", Width = 360, IsReadOnly = true };
-        var pickSrc = new Button { Content = "בחר" };
+        var pickSrc = new Button { Content = "בחר", VerticalAlignment = VerticalAlignment.Bottom };
         pickSrc.Click += async (_, _) => { var f = await PickerHelper.PickFolderAsync(); if (f != null) srcBox.Text = f.Path; };
         var dstBox = new TextBox { Header = "תיקיית יעד", Width = 360, IsReadOnly = true };
-        var pickDst = new Button { Content = "בחר" };
+        var pickDst = new Button { Content = "בחר", VerticalAlignment = VerticalAlignment.Bottom };
         pickDst.Click += async (_, _) => { var f = await PickerHelper.PickFolderAsync(); if (f != null) dstBox.Text = f.Path; };
 
-        var runNow = new Button { Content = "העתק עכשיו" };
+        var runNow = new Button { Content = "העתק עכשיו", VerticalAlignment = VerticalAlignment.Bottom };
         var status = new TextBlock { Opacity = 0.75 };
         runNow.Click += (_, _) =>
         {
@@ -127,7 +163,7 @@ public sealed class AutomationPage : ToolPage
         };
 
         var timeBox = new TextBox { Header = "שעה יומית (HH:mm)", Text = "22:00", Width = 150 };
-        var schedule = new Button { Content = "תזמן גיבוי יומי" };
+        var schedule = new Button { Content = "תזמן גיבוי יומי", VerticalAlignment = VerticalAlignment.Bottom };
         schedule.Click += (_, _) =>
         {
             var cmd = $"robocopy \"{srcBox.Text}\" \"{dstBox.Text}\" /MIR";
@@ -145,7 +181,7 @@ public sealed class AutomationPage : ToolPage
 
         // הרצת פקודה
         var cmdBox = new TextBox { Header = "פקודה / נתיב להרצה", Width = 420 };
-        var runCmd = new Button { Content = "הרץ" };
+        var runCmd = new Button { Content = "הרץ", VerticalAlignment = VerticalAlignment.Bottom };
         runCmd.Click += (_, _) => { try { Process.Start(new ProcessStartInfo(cmdBox.Text) { UseShellExecute = true }); } catch (Exception ex) { status.Text = ex.Message; } };
         root.Children.Add(Ui.Card(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { cmdBox, runCmd } }, "הרצת תוכנה/פקודה"));
     }

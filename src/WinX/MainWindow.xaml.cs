@@ -16,9 +16,8 @@ public sealed partial class MainWindow : Window
     {
         this.InitializeComponent();
 
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(AppTitleBar);
         Title = "WinX";
+        SetupCustomTitleBar();
 
         ThemeService.Instance.Attach(this);
         ThemeService.Instance.Apply();
@@ -37,6 +36,54 @@ public sealed partial class MainWindow : Window
         // NavigationView לפני החלת התבנית וטעינת העץ החזותי עלול לגרום
         // ל-AccessViolation בשכבת ה-WinRT. ב-Loaded העץ מוכן.
         NavView.Loaded += OnShellLoaded;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private const uint WM_NCLBUTTONDOWN = 0xA1;
+    private static readonly IntPtr HTCAPTION = new(2);
+
+    private void SetupCustomTitleBar()
+    {
+        try
+        {
+            // הסרת שורת הכותרת וכפתורי המערכת — נצייר כפתורים משלנו בצד שמאל.
+            if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p)
+                p.SetBorderAndTitleBar(true, false);
+        }
+        catch (Exception ex) { Log.Error("Shell", ex); }
+
+        DragRegion.PointerPressed += (s, e) =>
+        {
+            try
+            {
+                var pt = e.GetCurrentPoint((UIElement)s);
+                if (!pt.Properties.IsLeftButtonPressed) return;
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+                ReleaseCapture();
+                SendMessage(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, IntPtr.Zero);
+            }
+            catch { }
+        };
+        DragRegion.DoubleTapped += (_, _) => ToggleMaximize();
+    }
+
+    private void CloseBtn_Click(object sender, RoutedEventArgs e) => this.Close();
+    private void MinBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p) p.Minimize();
+    }
+    private void MaxBtn_Click(object sender, RoutedEventArgs e) => ToggleMaximize();
+
+    private void ToggleMaximize()
+    {
+        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p)
+        {
+            if (p.State == Microsoft.UI.Windowing.OverlappedPresenterState.Maximized)
+            { p.Restore(); MaxGlyph.Glyph = ""; }
+            else
+            { p.Maximize(); MaxGlyph.Glyph = ""; }
+        }
     }
 
     private bool _reallyExit;
@@ -58,6 +105,7 @@ public sealed partial class MainWindow : Window
             });
             AppWindow.Closing += OnAppWindowClosing;
             Views.DockController.RestoreOnStartup();
+            Views.WidgetController.RestoreAll();
         }
         catch (Exception ex) { Log.Error("Shell", ex); }
     }

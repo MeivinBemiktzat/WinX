@@ -126,14 +126,22 @@ public sealed class PerfMonitorPage : ToolPage
 {
     protected override string ToolId => "perf";
     private DispatcherTimer? _timer;
-    private System.Diagnostics.PerformanceCounter? _cpu;
-    private System.Diagnostics.PerformanceCounter? _ram;
+    private System.Diagnostics.PerformanceCounter? _cpu, _ramAvail, _disk, _gpu;
+    private System.Diagnostics.PerformanceCounter[] _net = Array.Empty<System.Diagnostics.PerformanceCounter>();
+    private double _totalRamMb;
+
     private readonly Queue<double> _cpuHist = new();
     private Polyline _cpuLine = new();
-    private Canvas _cpuCanvas = new() { Height = 120 };
-    private TextBlock _cpuText = new() { FontSize = 22, FontWeight = Microsoft.UI.Text.FontWeights.Bold };
-    private ProgressBar _ramBar = new() { Maximum = 100, Height = 10 };
-    private TextBlock _ramText = new();
+    private readonly Canvas _cpuCanvas = new() { Height = 110 };
+    private readonly TextBlock _cpuText = new() { FontSize = 22, FontWeight = Microsoft.UI.Text.FontWeights.Bold };
+
+    private readonly ProgressBar _ramBar = new() { Maximum = 100, Height = 10 };
+    private readonly TextBlock _ramText = new();
+    private readonly ProgressBar _diskBar = new() { Maximum = 100, Height = 10 };
+    private readonly TextBlock _diskText = new();
+    private readonly ProgressBar _gpuBar = new() { Maximum = 100, Height = 10 };
+    private readonly TextBlock _gpuText = new();
+    private readonly TextBlock _netText = new() { FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
 
     protected override void BuildContent(StackPanel root)
     {
@@ -146,26 +154,67 @@ public sealed class PerfMonitorPage : ToolPage
         cpuCard.Children.Add(_cpuCanvas);
         root.Children.Add(Ui.Card(cpuCard, "שימוש מעבד (%)"));
 
-        var ramCard = new StackPanel { Spacing = 8 };
-        ramCard.Children.Add(_ramText);
-        ramCard.Children.Add(_ramBar);
-        root.Children.Add(Ui.Card(ramCard, "זיכרון זמין"));
+        root.Children.Add(Ui.Card(new StackPanel { Spacing = 6, Children = { _ramText, _ramBar } }, "זיכרון (RAM)"));
+        root.Children.Add(Ui.Card(new StackPanel { Spacing = 6, Children = { _diskText, _diskBar } }, "דיסק (פעילות)"));
+        root.Children.Add(Ui.Card(new StackPanel { Spacing = 6, Children = { _gpuText, _gpuBar } }, "כרטיס מסך (GPU)"));
+        root.Children.Add(Ui.Card(new StackPanel { Spacing = 6, Children = { _netText } }, "רשת (תעבורה)"));
 
-        try
-        {
-            _cpu = new System.Diagnostics.PerformanceCounter("Processor", "% Processor Time", "_Total");
-            _ram = new System.Diagnostics.PerformanceCounter("Memory", "Available MBytes");
-            _cpu.NextValue();
-        }
-        catch
-        {
-            root.Children.Add(Ui.Info("מוני ביצועים לא זמינים",
-                "לא ניתן לקרוא ממוני הביצועים של Windows במחשב זה.", InfoBarSeverity.Warning));
-        }
+        InitCounters(root);
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
         _timer.Tick += (_, _) => Tick();
         _timer.Start();
+    }
+
+    private void InitCounters(StackPanel root)
+    {
+        try { _cpu = new("Processor", "% Processor Time", "_Total"); _cpu.NextValue(); } catch { }
+        try
+        {
+            _ramAvail = new("Memory", "Available MBytes");
+            _totalRamMb = GetTotalRamMb();
+        }
+        catch { }
+        try { _disk = new("PhysicalDisk", "% Disk Time", "_Total"); _disk.NextValue(); } catch { }
+        try
+        {
+            var cat = new System.Diagnostics.PerformanceCounterCategory("Network Interface");
+            var names = cat.GetInstanceNames();
+            var list = new System.Collections.Generic.List<System.Diagnostics.PerformanceCounter>();
+            foreach (var n in names)
+            {
+                if (n.Contains("Loopback", StringComparison.OrdinalIgnoreCase)) continue;
+                var c = new System.Diagnostics.PerformanceCounter("Network Interface", "Bytes Total/sec", n);
+                c.NextValue(); list.Add(c);
+            }
+            _net = list.ToArray();
+        }
+        catch { }
+        try
+        {
+            if (System.Diagnostics.PerformanceCounterCategory.Exists("GPU Engine"))
+            {
+                _gpu = new("GPU Engine", "Utilization Percentage", "_Total");
+                _gpu.NextValue();
+            }
+        }
+        catch { }
+
+        if (_cpu == null && _ramAvail == null)
+            root.Children.Add(Ui.Info("מוני ביצועים מוגבלים",
+                "חלק ממוני הביצועים של Windows אינם זמינים במחשב זה.", InfoBarSeverity.Warning));
+    }
+
+    private static double GetTotalRamMb()
+    {
+        try
+        {
+            using var s = new System.Management.ManagementObjectSearcher("SELECT TotalVisibleMemorySize FROM Win32_OperatingSystem");
+            foreach (System.Management.ManagementObject mo in s.Get())
+                return Convert.ToDouble(mo["TotalVisibleMemorySize"]) / 1024d;
+        }
+        catch { }
+        return 0;
     }
 
     private void Tick()
@@ -178,11 +227,38 @@ public sealed class PerfMonitorPage : ToolPage
             while (_cpuHist.Count > 60) _cpuHist.Dequeue();
             Redraw();
 
-            double availMb = _ram?.NextValue() ?? 0;
-            _ramText.Text = $"{availMb:N0} MB פנוי";
-            _ramBar.Value = Math.Min(100, availMb / 160.0);
+            if (_ramAvail != null)
+            {
+                double avail = _ramAvail.NextValue();
+                if (_totalRamMb > 0)
+                {
+                    double used = _totalRamMb - avail;
+                    _ramBar.Value = Math.Clamp(used / _totalRamMb * 100, 0, 100);
+                    _ramText.Text = $"{used / 1024:N1} / {_totalRamMb / 1024:N1} GB בשימוש ({_ramBar.Value:N0}%)";
+                }
+                else { _ramText.Text = $"{avail:N0} MB פנוי"; }
+            }
+
+            double disk = Math.Clamp(_disk?.NextValue() ?? 0, 0, 100);
+            _diskBar.Value = disk; _diskText.Text = $"{disk:N0}% פעילות";
+
+            double gpu = _gpu != null ? Math.Clamp(_gpu.NextValue(), 0, 100) : -1;
+            if (gpu >= 0) { _gpuBar.Value = gpu; _gpuText.Text = $"{gpu:N0}% ניצול"; }
+            else { _gpuBar.Value = 0; _gpuText.Text = "נתוני GPU אינם זמינים במחשב זה"; }
+
+            double bytes = 0;
+            foreach (var c in _net) { try { bytes += c.NextValue(); } catch { } }
+            _netText.Text = FormatRate(bytes);
         }
         catch { }
+    }
+
+    private static string FormatRate(double bytesPerSec)
+    {
+        double bits = bytesPerSec * 8;
+        if (bits >= 1_000_000) return $"{bits / 1_000_000:N1} Mbps";
+        if (bits >= 1000) return $"{bits / 1000:N0} Kbps";
+        return $"{bits:N0} bps";
     }
 
     private void Redraw()
@@ -203,6 +279,7 @@ public sealed class PerfMonitorPage : ToolPage
     protected override void OnCleanup()
     {
         _timer?.Stop();
-        _cpu?.Dispose(); _ram?.Dispose();
+        _cpu?.Dispose(); _ramAvail?.Dispose(); _disk?.Dispose(); _gpu?.Dispose();
+        foreach (var c in _net) c.Dispose();
     }
 }

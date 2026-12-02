@@ -35,6 +35,13 @@ public sealed class TweaksPage : ToolPage
             Dword("צבע הדגשה בשורות כותרת ובגבולות", @"Software\Microsoft\Windows\DWM", "ColorPrevalence", 1, 0),
             StringTweak("אנימציות חלונות", @"Control Panel\Desktop\WindowMetrics", "MinAnimate", "1", "0")));
 
+        const string Personalize = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+        root.Children.Add(Group("מראה כללי וחלונות",
+            Dword("מצב כהה לאפליקציות", Personalize, "AppsUseLightTheme", 0, 1),
+            Dword("מצב כהה למערכת (שורת משימות ותפריט התחל)", Personalize, "SystemUsesLightTheme", 0, 1),
+            Dword("הצעות הצמדה (Snap Assist)", Adv, "SnapAssist", 1, 0),
+            StringTweak("תפריטים מהירים (ללא השהיית פתיחה)", @"Control Panel\Desktop", "MenuShowDelay", "0", "400")));
+
         root.Children.Add(Group("שורת המשימות (מתקדם)",
             Dword("הצג \"סיום משימה\" בלחיצה ימנית (Win11)", Adv, "TaskbarEndTask", 1, 0),
             GlomCombo()));

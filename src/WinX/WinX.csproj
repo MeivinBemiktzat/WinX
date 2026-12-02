@@ -41,6 +41,7 @@
   <ItemGroup>
     <Content Include="Assets\WinX.ico" />
     <Content Include="Assets\**\*.png" />
+    <Content Include="Assets\**\*.jpg" />
     <Content Include="Assets\Fonts\*.ttf" />
   </ItemGroup>
 

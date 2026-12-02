@@ -14,13 +14,39 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- שורת כותרת מותאמת -->
-        <Grid x:Name="AppTitleBar" Grid.Row="0" Height="40" FlowDirection="RightToLeft">
+        <!-- שורת כותרת מותאמת: כפתורי חלון בצד שמאל (סגנון Mac) -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Height="40" FlowDirection="LeftToRight">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0" Spacing="10">
+
+            <!-- כפתורי חלון בצד שמאל -->
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Stretch">
+                <Button x:Name="CloseBtn" Click="CloseBtn_Click" Width="46" Height="40"
+                        Background="Transparent" BorderThickness="0" CornerRadius="0"
+                        ToolTipService.ToolTip="סגור">
+                    <FontIcon Glyph="&#xE8BB;" FontSize="10" />
+                </Button>
+                <Button x:Name="MinBtn" Click="MinBtn_Click" Width="46" Height="40"
+                        Background="Transparent" BorderThickness="0" CornerRadius="0"
+                        ToolTipService.ToolTip="מזער">
+                    <FontIcon Glyph="&#xE921;" FontSize="10" />
+                </Button>
+                <Button x:Name="MaxBtn" Click="MaxBtn_Click" Width="46" Height="40"
+                        Background="Transparent" BorderThickness="0" CornerRadius="0"
+                        ToolTipService.ToolTip="הגדל/שחזר">
+                    <FontIcon x:Name="MaxGlyph" Glyph="&#xE922;" FontSize="10" />
+                </Button>
+            </StackPanel>
+
+            <!-- אזור גרירה -->
+            <Border x:Name="DragRegion" Grid.Column="1" Background="Transparent" />
+
+            <!-- לוגו וכותרת בצד ימין -->
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
+                        Margin="0,0,14,0" Spacing="10" FlowDirection="RightToLeft">
                 <Image Source="ms-appx:///Assets/WinX.png" Width="20" Height="20" />
                 <TextBlock x:Name="TitleText" Text="WinX" VerticalAlignment="Center"
                            FontWeight="SemiBold" FontSize="13" />
