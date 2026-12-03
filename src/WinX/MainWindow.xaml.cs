@@ -15,27 +15,23 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         this.InitializeComponent();
-
+        Boot.Log("MainWindow: InitializeComponent done");
         Title = "WinX";
-        SetupCustomTitleBar();
 
-        ThemeService.Instance.Attach(this);
-        ThemeService.Instance.Apply();
-
-        var s = SettingsService.Instance.Settings;
+        // כל שלב עטוף בנפרד — כשל בשלב משני לא ימנע את פתיחת החלון.
+        try { SetupCustomTitleBar(); } catch (Exception ex) { Boot.Log("titlebar failed: " + ex); }
+        try { ThemeService.Instance.Attach(this); ThemeService.Instance.Apply(); } catch (Exception ex) { Boot.Log("theme failed: " + ex); }
         try
         {
-            AppWindow.Resize(new Windows.Graphics.SizeInt32(
-                (int)s.WindowWidth, (int)s.WindowHeight));
+            var s = SettingsService.Instance.Settings;
+            AppWindow.Resize(new Windows.Graphics.SizeInt32((int)s.WindowWidth, (int)s.WindowHeight));
         }
-        catch { }
+        catch (Exception ex) { Boot.Log("resize failed: " + ex); }
+        try { BuildNavigation(); } catch (Exception ex) { Boot.Log("nav failed: " + ex); }
 
-        BuildNavigation();
-
-        // חשוב: ניווט ראשוני נדחה לאירוע Loaded. ניווט ב-Frame שבתוך
-        // NavigationView לפני החלת התבנית וטעינת העץ החזותי עלול לגרום
-        // ל-AccessViolation בשכבת ה-WinRT. ב-Loaded העץ מוכן.
+        // ניווט ראשוני נדחה לאירוע Loaded (יציבות שכבת ה-WinRT).
         NavView.Loaded += OnShellLoaded;
+        Boot.Log("MainWindow ctor done");
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ReleaseCapture();
@@ -90,30 +86,26 @@ public sealed partial class MainWindow : Window
 
     private void InitTrayAndHotkeys()
     {
+        // כל שירות משני מבודד — כשל באחד לא פוגע באחרים ולא בחלון הראשי.
+        IntPtr hwnd = IntPtr.Zero;
+        try { hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this); } catch (Exception ex) { Boot.Log("hwnd failed: " + ex); }
+
+        try { HotkeyService.Instance.Attach(hwnd); HotkeyService.Instance.Reload(); } catch (Exception ex) { Boot.Log("hotkeys failed: " + ex); }
         try
         {
-            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            HotkeyService.Instance.Attach(hwnd);
-            HotkeyService.Instance.Reload();
             TrayService.Instance.Attach(hwnd);
             TrayService.Instance.OnOpenRequested = () => DispatcherQueue.TryEnqueue(ShowAndActivate);
-            TrayService.Instance.OnExitRequested = () => DispatcherQueue.TryEnqueue(() =>
-            {
-                _reallyExit = true;
-                TrayService.Instance.Remove();
-                Application.Current.Exit();
-            });
+            TrayService.Instance.OnExitRequested = () => DispatcherQueue.TryEnqueue(() => { _reallyExit = true; TrayService.Instance.Remove(); Application.Current.Exit(); });
             TrayService.Instance.OnFeedRequested = () => DispatcherQueue.TryEnqueue(Views.FeedSidePanel.Open);
-            AppWindow.Closing += OnAppWindowClosing;
-            Views.DockController.RestoreOnStartup();
-            Views.WidgetController.RestoreAll();
-
-            // Live Feed: רענון אוטומטי, התראות וחלונית צד
-            Views.FeedToast.HookFeed();
-            FeedService.Instance.StartAutoRefresh();
-            Views.FeedSidePanel.RestoreOnStartup();
         }
-        catch (Exception ex) { Log.Error("Shell", ex); }
+        catch (Exception ex) { Boot.Log("tray failed: " + ex); }
+        try { AppWindow.Closing += OnAppWindowClosing; } catch (Exception ex) { Boot.Log("closing hook failed: " + ex); }
+        try { Views.DockController.RestoreOnStartup(); } catch (Exception ex) { Boot.Log("dock restore failed: " + ex); }
+        try { Views.WidgetController.RestoreAll(); } catch (Exception ex) { Boot.Log("widgets restore failed: " + ex); }
+        try { Views.FeedToast.HookFeed(); } catch (Exception ex) { Boot.Log("toast hook failed: " + ex); }
+        try { FeedService.Instance.StartAutoRefresh(); } catch (Exception ex) { Boot.Log("feed refresh failed: " + ex); }
+        try { Views.FeedSidePanel.RestoreOnStartup(); } catch (Exception ex) { Boot.Log("sidepanel failed: " + ex); }
+        Boot.Log("InitTrayAndHotkeys done");
     }
 
     private void OnAppWindowClosing(Microsoft.UI.Windowing.AppWindow sender,
@@ -145,11 +137,12 @@ public sealed partial class MainWindow : Window
         if (_initialNavigationDone) return;
         _initialNavigationDone = true;
 
+        Boot.Log("shell loaded");
         // מתזמנים לאחר סיום פעימת ה-layout הנוכחית ליתר ביטחון.
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
         {
-            ShowPage(typeof(HomePage));
-            InitTrayAndHotkeys();
+            try { ShowPage(typeof(HomePage)); Boot.Log("home shown"); } catch (Exception ex) { Boot.Log("home failed: " + ex); }
+            try { InitTrayAndHotkeys(); } catch (Exception ex) { Boot.Log("init services failed: " + ex); }
         });
     }
 

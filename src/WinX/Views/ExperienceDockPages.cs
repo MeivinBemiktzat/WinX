@@ -138,7 +138,22 @@ public sealed class DockPage : ToolPage
         var size = new Slider { Header = "גודל אייקונים", Minimum = 28, Maximum = 72, Value = cfg.IconSize, Width = 240 };
         size.ValueChanged += (_, e) => { cfg.IconSize = (int)e.NewValue; DockService.Instance.Save(); DockController.Refresh(); };
 
-        root.Children.Add(Ui.Card(new StackPanel { Spacing = 12, Children = { enabled, pos, size } }, "הגדרות Dock"));
+        var opacity = new Slider { Header = "שקיפות רקע (%)", Minimum = 20, Maximum = 100, Value = cfg.Opacity, Width = 240 };
+        opacity.ValueChanged += (_, e) => { cfg.Opacity = (int)e.NewValue; DockService.Instance.Save(); DockController.Refresh(); };
+
+        root.Children.Add(Ui.Card(new StackPanel { Spacing = 12, Children = { enabled, pos, size, opacity } }, "הגדרות Dock"));
+
+        var magnify = new ToggleSwitch { Header = "הגדלה בריחוף (סגנון macOS)", IsOn = cfg.Magnify };
+        magnify.Toggled += (_, _) => { cfg.Magnify = magnify.IsOn; DockService.Instance.Save(); DockController.Refresh(); };
+        var dots = new ToggleSwitch { Header = "מחוון אפליקציה פעילה", IsOn = cfg.ShowRunningDots };
+        dots.Toggled += (_, _) => { cfg.ShowRunningDots = dots.IsOn; DockService.Instance.Save(); DockController.Refresh(); };
+        var launcher = new ToggleSwitch { Header = "כפתור פתיחת WinX בקצה", IsOn = cfg.ShowLauncher };
+        launcher.Toggled += (_, _) => { cfg.ShowLauncher = launcher.IsOn; DockService.Instance.Save(); DockController.Refresh(); };
+        var accent = new TextBox { Header = "צבע הדגשה (HEX)", Text = cfg.Accent, Width = 160 };
+        accent.TextChanged += (_, _) => { cfg.Accent = accent.Text.Trim(); DockService.Instance.Save(); };
+        var apply = new Button { Content = "החל עיצוב" };
+        apply.Click += (_, _) => DockController.Refresh();
+        root.Children.Add(Ui.Card(new StackPanel { Spacing = 12, Children = { magnify, dots, launcher, accent, apply } }, "עיצוב והתנהגות"));
 
         var add = new Button { Content = "הוסף תוכנה ל-Dock" };
         add.Click += async (_, _) =>

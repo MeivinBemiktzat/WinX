@@ -9,9 +9,15 @@ public sealed class DockConfig
 {
     public bool Enabled { get; set; }
     public string Position { get; set; } = "bottom"; // bottom/top/left/right
-    public int IconSize { get; set; } = 44;
+    public int IconSize { get; set; } = 48;
     public List<string> Items { get; set; } = new(); // נתיבי תוכנות
     public bool AutoHide { get; set; } = false;
+
+    public int Opacity { get; set; } = 88;         // שקיפות רקע (0-100)
+    public bool Magnify { get; set; } = true;      // הגדלה בריחוף (סגנון macOS)
+    public bool ShowRunningDots { get; set; } = true; // מחוון אפליקציה פעילה
+    public bool ShowLauncher { get; set; } = true; // כפתור פתיחת WinX בקצה
+    public string Accent { get; set; } = "#4C8DFF";
 }
 
 /// <summary>ניהול תצורת ה-Dock ופתיחת/סגירת חלון ה-Dock.</summary>
