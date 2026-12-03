@@ -1,17 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Net.Http;
 using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
+using Windows.Foundation;
 using Windows.UI;
-using WinX.Helpers;
 using WinX.Models;
 using WinX.Services;
 
@@ -22,8 +23,8 @@ public sealed class WidgetDef
     public required string TypeId { get; init; }
     public required string Name { get; init; }
     public required string Category { get; init; }
-    public int W { get; init; } = 220;
-    public int H { get; init; } = 140;
+    public int W { get; init; } = 240;
+    public int H { get; init; } = 160;
     public required Func<WidgetInstance, bool, FrameworkElement> Build { get; init; }
 }
 
@@ -39,616 +40,557 @@ internal static class WidgetUtil
         t.Start();
     }
 
-    public static TextBlock Big(string text, double size = 34) => new()
-    {
-        Text = text, FontSize = size, FontWeight = FontWeights.Bold,
-        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-        TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap
-    };
-
-    public static StackPanel Center(params UIElement[] kids)
-    {
-        var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Spacing = 4 };
-        foreach (var k in kids) sp.Children.Add(k);
-        return sp;
-    }
-
     public static Color Hex(string hex)
     {
         try { hex = hex.TrimStart('#'); return Color.FromArgb(255, Convert.ToByte(hex[..2], 16), Convert.ToByte(hex.Substring(2, 2), 16), Convert.ToByte(hex.Substring(4, 2), 16)); }
-        catch { return Colors.DodgerBlue; }
+        catch { return Colors.White; }
     }
 
-    public static FrameworkElement Metric(WidgetInstance w, string title, bool live, Func<double, string> fmt, Func<double> read, Func<double>? readPct = null)
+    /// <summary>בונה ווידג'ט תמונתי: רקע חתוך (פינות מעוגלות) + שכבת נתונים בקואורדינטות הנכס.</summary>
+    public static FrameworkElement Image(string asset, double natW, double natH, Action<Canvas, bool> place, bool live)
     {
-        var t = new TextBlock { Text = title, Opacity = 0.75, HorizontalAlignment = HorizontalAlignment.Center };
-        var val = Big("—", 26);
-        var bar = new ProgressBar { Maximum = 100, Height = 8, Foreground = new SolidColorBrush(Hex(w.Accent)) };
-        var panel = Center(t, val, bar);
-        System.Diagnostics.PerformanceCounter? pc = null;
-        if (live) { try { pc = CreateCounter(w.TypeId); pc?.NextValue(); } catch { } }
-        panel.Unloaded += (_, _) => { try { pc?.Dispose(); } catch { } };
-        Live(panel, 1.5, () =>
+        var grid = new Grid();
+        try
         {
-            double v = live && pc != null ? pc.NextValue() : read();
-            val.Text = fmt(v);
-            bar.Value = Math.Clamp(readPct?.Invoke() ?? v, 0, 100);
-        }, live);
-        return panel;
+            var brush = new ImageBrush { ImageSource = new BitmapImage(new Uri($"ms-appx:///Assets/Widgets/{asset}.png")), Stretch = Stretch.Fill };
+            grid.Children.Add(new Border { CornerRadius = new CornerRadius(18), Background = brush });
+        }
+        catch { grid.Background = new SolidColorBrush(Color.FromArgb(220, 24, 28, 48)); }
+
+        var canvas = new Canvas { Width = natW, Height = natH };
+        try { place(canvas, live); } catch (Exception ex) { Log.Error("Widget", ex); }
+        grid.Children.Add(new Viewbox { Stretch = Stretch.Fill, Child = canvas });
+        return grid;
     }
 
-    private static System.Diagnostics.PerformanceCounter? CreateCounter(string typeId) => typeId switch
+    public static TextBlock Txt(Canvas c, double x, double y, string text, double size, Color col, bool bold = false, double width = 0, TextAlignment align = TextAlignment.Left)
     {
-        "cpu" => new("Processor", "% Processor Time", "_Total"),
-        "gpu" => System.Diagnostics.PerformanceCounterCategory.Exists("GPU Engine") ? new("GPU Engine", "Utilization Percentage", "_Total") : null,
-        _ => null
-    };
+        var tb = new TextBlock
+        {
+            Text = text, FontSize = size, Foreground = new SolidColorBrush(col),
+            FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
+            FlowDirection = FlowDirection.RightToLeft, TextAlignment = align
+        };
+        if (width > 0) { tb.Width = width; tb.TextAlignment = align; }
+        Canvas.SetLeft(tb, x); Canvas.SetTop(tb, y); c.Children.Add(tb);
+        return tb;
+    }
+
+    public static System.Diagnostics.PerformanceCounter? Counter(string cat, string ctr, string inst)
+    { try { var c = new System.Diagnostics.PerformanceCounter(cat, ctr, inst); c.NextValue(); return c; } catch { return null; } }
+
+    public static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(12) };
 }
 
 public static class WidgetCatalog
 {
+    private static readonly Color White = Colors.White;
+    private static readonly Color Dim = Color.FromArgb(210, 220, 230, 245);
+
     public static IReadOnlyList<WidgetDef> All => _all;
-
     public static WidgetDef? ById(string id) => _all.FirstOrDefault(d => d.TypeId == id);
-
     private static readonly List<WidgetDef> _all = Build();
 
     private static List<WidgetDef> Build()
     {
         var list = new List<WidgetDef>();
-        void Add(string id, string name, string cat, int w, int h, Func<WidgetInstance, bool, FrameworkElement> b)
-            => list.Add(new WidgetDef { TypeId = id, Name = name, Category = cat, W = w, H = h, Build = b });
+        void Add(string id, string name, string cat, double nw, double nh, Action<Canvas, bool> place)
+            => list.Add(new WidgetDef { TypeId = id, Name = name, Category = cat, W = (int)(nw * 0.58), H = (int)(nh * 0.58), Build = (w, l) => WidgetUtil.Image(id, nw, nh, place, l) });
 
-        // ===== זמן =====
-        Add("clock_digital", "שעון דיגיטלי", "זמן", 220, 110, (w, l) => { var t = WidgetUtil.Big(""); WidgetUtil.Live(t, 1, () => t.Text = DateTime.Now.ToString("HH:mm"), l); return WidgetUtil.Center(t); });
-        Add("clock_sec", "שעון עם שניות", "זמן", 240, 110, (w, l) => { var t = WidgetUtil.Big(""); WidgetUtil.Live(t, 1, () => t.Text = DateTime.Now.ToString("HH:mm:ss"), l); return WidgetUtil.Center(t); });
-        Add("big_clock", "שעון ענק", "זמן", 320, 160, (w, l) => { var t = WidgetUtil.Big("", 64); WidgetUtil.Live(t, 1, () => t.Text = DateTime.Now.ToString("HH:mm"), l); return WidgetUtil.Center(t); });
-        Add("clock_analog", "שעון אנלוגי", "זמן", 180, 180, (w, l) => AnalogClock(w, l));
-        Add("binary_clock", "שעון בינארי", "זמן", 220, 120, (w, l) => { var t = WidgetUtil.Big("", 20); WidgetUtil.Live(t, 1, () => { var n = DateTime.Now; t.Text = $"{Convert.ToString(n.Hour, 2).PadLeft(5, '0')}\n{Convert.ToString(n.Minute, 2).PadLeft(6, '0')}\n{Convert.ToString(n.Second, 2).PadLeft(6, '0')}"; }, l); return WidgetUtil.Center(t); });
-        Add("date_full", "תאריך", "זמן", 240, 110, (w, l) => { var t = WidgetUtil.Big("", 20); WidgetUtil.Live(t, 60, () => t.Text = DateTime.Now.ToString("dddd\ndd MMMM yyyy"), l); return WidgetUtil.Center(t); });
-        Add("day_of_week", "יום בשבוע", "זמן", 200, 110, (w, l) => { var t = WidgetUtil.Big("", 26); WidgetUtil.Live(t, 60, () => t.Text = DateTime.Now.ToString("dddd"), l); return WidgetUtil.Center(t); });
-        Add("week_number", "מספר שבוע", "זמן", 180, 110, (w, l) => { var t = WidgetUtil.Big("", 34); WidgetUtil.Live(t, 300, () => t.Text = "שבוע " + System.Globalization.ISOWeek.GetWeekOfYear(DateTime.Now), l); return WidgetUtil.Center(t); });
-        Add("day_progress", "התקדמות היום", "זמן", 240, 110, (w, l) => Progress(w, l, "היום", () => (DateTime.Now.TimeOfDay.TotalSeconds / 86400.0) * 100));
-        Add("year_progress", "התקדמות השנה", "זמן", 240, 110, (w, l) => Progress(w, l, "השנה", () => (DateTime.Now.DayOfYear / (DateTime.IsLeapYear(DateTime.Now.Year) ? 366.0 : 365.0)) * 100));
-        Add("month_progress", "התקדמות החודש", "זמן", 240, 110, (w, l) => Progress(w, l, "החודש", () => ((double)DateTime.Now.Day / DateTime.DaysInMonth(DateTime.Now.Year, DateTime.Now.Month)) * 100));
-        Add("uptime", "זמן פעילות", "זמן", 240, 110, (w, l) => { var t = WidgetUtil.Big("", 20); WidgetUtil.Live(t, 5, () => t.Text = TimeSpan.FromMilliseconds(Environment.TickCount64).ToString(@"d\d\ hh\:mm\:ss"), l); return WidgetUtil.Center(t); });
-        Add("unix_time", "זמן Unix", "זמן", 240, 100, (w, l) => { var t = WidgetUtil.Big("", 20); WidgetUtil.Live(t, 1, () => t.Text = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(), l); return WidgetUtil.Center(t); });
-        Add("world_clock", "שעון עולמי", "זמן", 240, 120, (w, l) => { var t = WidgetUtil.Big("", 24); int off = int.TryParse(w.Get("offset", "0"), out var o) ? o : 0; WidgetUtil.Live(t, 1, () => t.Text = DateTime.UtcNow.AddHours(off).ToString("HH:mm") + $"\nUTC{(off >= 0 ? "+" : "")}{off}", l); return WidgetUtil.Center(t); });
-        Add("countdown", "ספירה לאחור", "זמן", 260, 120, (w, l) => Countdown(w, l));
-        Add("stopwatch", "שעון עצר", "זמן", 240, 140, (w, l) => Stopwatch(w, l));
-        Add("pomodoro", "פומודורו", "זמן", 240, 150, (w, l) => Pomodoro(w, l));
+        // ===================== זמן =====================
+        Add("clock_analog", "שעון אנלוגי", "זמן", 376, 350, AnalogClock);
+        Add("clock_digital", "שעון דיגיטלי", "זמן", 394, 350, DigitalClock);
+        Add("worldclock", "שעון עולמי", "זמן", 472, 358, WorldClock);
+        Add("stopwatch", "שעון עצר", "זמן", 303, 358, StopwatchW);
+        Add("calendar", "לוח שנה", "זמן", 430, 350, CalendarW);
 
-        // ===== מערכת =====
-        Add("cpu", "ניצול מעבד", "מערכת", 220, 130, (w, l) => WidgetUtil.Metric(w, "מעבד", l, v => $"{v:N0}%", () => 12, null));
-        Add("gpu", "ניצול GPU", "מערכת", 220, 130, (w, l) => WidgetUtil.Metric(w, "GPU", l, v => $"{v:N0}%", () => 5, null));
-        Add("ram", "זיכרון", "מערכת", 220, 130, (w, l) => RamWidget(w, l));
-        Add("disk_c", "דיסק C", "מערכת", 240, 130, (w, l) => DiskWidget(w, l, "C:\\"));
-        Add("disk_all", "כל הדיסקים", "מערכת", 260, 170, (w, l) => DiskAll(w, l));
-        Add("net_speed", "מהירות רשת", "מערכת", 240, 120, (w, l) => NetWidget(w, l));
-        Add("battery", "סוללה", "מערכת", 200, 120, (w, l) => BatteryWidget(w, l));
-        Add("process_count", "מספר תהליכים", "מערכת", 200, 110, (w, l) => { var t = WidgetUtil.Big("", 30); WidgetUtil.Live(t, 3, () => t.Text = Process.GetProcesses().Length.ToString(), l); return WidgetUtil.Center(new TextBlock { Text = "תהליכים", Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center }, t); });
-        Add("sys_info", "מידע מערכת", "מערכת", 260, 130, (w, l) => WidgetUtil.Center(new TextBlock { Text = $"{Environment.MachineName}\n{Environment.OSVersion.VersionString}\n{Environment.ProcessorCount} ליבות", TextAlignment = TextAlignment.Center, Opacity = 0.9 }));
-        Add("computer_name", "שם מחשב", "מערכת", 220, 100, (w, l) => WidgetUtil.Center(WidgetUtil.Big(Environment.MachineName, 22)));
-        Add("ip_address", "כתובת IP", "מערכת", 240, 100, (w, l) => { var t = WidgetUtil.Big("", 20); WidgetUtil.Live(t, 30, () => t.Text = GetIp(), l); return WidgetUtil.Center(t); });
+        // ===================== מידע =====================
+        Add("weather", "מזג אוויר", "מידע", 398, 350, Weather);
+        Add("schedule", "סדר יום", "מידע", 502, 358, Schedule);
+        Add("todo", "רשימת משימות", "מידע", 468, 258, Todo);
+        Add("notes", "פתקים", "מידע", 460, 258, Notes);
+        Add("contacts", "קשר מהיר", "מידע", 457, 246, Contacts);
+        Add("profile", "פרופיל מערכת", "מידע", 683, 246, Profile);
 
-        // ===== פרודוקטיביות =====
-        Add("sticky_note", "פתק דביק", "פרודוקטיביות", 240, 180, (w, l) => StickyNote(w, l));
-        Add("todo", "רשימת מטלות", "פרודוקטיביות", 240, 220, (w, l) => Todo(w, l));
-        Add("counter", "מונה", "פרודוקטיביות", 200, 150, (w, l) => Counter(w, l));
-        Add("quick_launch", "הפעלה מהירה", "פרודוקטיביות", 240, 150, (w, l) => QuickLaunch(w, l));
-        Add("folder_shortcut", "קיצור לתיקייה", "פרודוקטיביות", 220, 110, (w, l) => { var b = new Button { Content = w.Get("label", "פתח תיקייה"), HorizontalAlignment = HorizontalAlignment.Center }; b.Click += (_, _) => { try { Process.Start(new ProcessStartInfo(w.Get("path", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments))) { UseShellExecute = true }); } catch { } }; return WidgetUtil.Center(b); });
-        Add("search_web", "חיפוש רשת", "פרודוקטיביות", 260, 110, (w, l) => SearchWeb(w, l));
-        Add("quote", "ציטוט יומי", "פרודוקטיביות", 280, 150, (w, l) => { var t = new TextBlock { Text = Quote(), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, FontStyle = Windows.UI.Text.FontStyle.Italic, VerticalAlignment = VerticalAlignment.Center }; return WidgetUtil.Center(t); });
-        Add("motivational", "מוטיבציה", "פרודוקטיביות", 280, 140, (w, l) => WidgetUtil.Center(new TextBlock { Text = Quote(), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold }));
-        Add("habit_week", "מעקב שבועי", "פרודוקטיביות", 280, 130, (w, l) => HabitWeek(w, l));
-        Add("label", "תווית טקסט", "פרודוקטיביות", 220, 110, (w, l) => WidgetUtil.Center(WidgetUtil.Big(w.Get("text", "טקסט"), 24)));
-        Add("timer_simple", "טיימר", "פרודוקטיביות", 240, 150, (w, l) => Pomodoro(w, l));
+        // ===================== ניטור =====================
+        Add("cpu", "ניטור מעבד", "ניטור", 654, 258, Cpu);
+        Add("ram", "ניטור זיכרון", "ניטור", 468, 240, Ram);
+        Add("disk", "ניטור דיסק", "ניטור", 460, 240, Disk);
+        Add("battery", "סוללה", "ניטור", 473, 254, Battery);
+        Add("network", "ניטור רשת", "ניטור", 668, 254, Network);
 
-        // ===== ויזואלי =====
-        Add("image_frame", "מסגרת תמונה", "ויזואלי", 240, 200, (w, l) => ImageFrame(w, l));
-        Add("color_of_day", "צבע היום", "ויזואלי", 200, 140, (w, l) => { var c = ColorOfDay(); var r = new Border { CornerRadius = new CornerRadius(10), Background = new SolidColorBrush(c), Child = new TextBlock { Text = $"#{c.R:X2}{c.G:X2}{c.B:X2}", Foreground = new SolidColorBrush(Colors.White), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6) } }; return r; });
-        Add("dice", "קובייה", "ויזואלי", 160, 160, (w, l) => Dice(w, l));
-        Add("random_picker", "בוחר אקראי", "ויזואלי", 240, 150, (w, l) => RandomPicker(w, l));
-        Add("progress_ring", "טבעת התקדמות", "ויזואלי", 180, 180, (w, l) => { double p = double.TryParse(w.Get("pct", "60"), out var x) ? x : 60; var ring = new ProgressRing { IsActive = true, Value = p, IsIndeterminate = false, Width = 90, Height = 90, Foreground = new SolidColorBrush(WidgetUtil.Hex(w.Accent)) }; return WidgetUtil.Center(ring, new TextBlock { Text = $"{p:N0}%", HorizontalAlignment = HorizontalAlignment.Center }); });
-        Add("gradient_panel", "פאנל גרדיאנט", "ויזואלי", 220, 140, (w, l) => new Border { CornerRadius = new CornerRadius(10), Background = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(1, 1), GradientStops = { new GradientStop { Color = WidgetUtil.Hex(w.Accent), Offset = 0 }, new GradientStop { Color = Colors.Black, Offset = 1 } } } });
-        Add("moon_phase", "שלב הירח", "ויזואלי", 200, 130, (w, l) => WidgetUtil.Center(new TextBlock { Text = MoonName(), FontSize = 20, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center }, new TextBlock { Text = $"{MoonPhase() * 100:N0}% מהמחזור", Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center }));
-        Add("banner", "באנר", "ויזואלי", 300, 100, (w, l) => WidgetUtil.Center(new TextBlock { Text = w.Get("text", "WinX"), FontSize = 30, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(WidgetUtil.Hex(w.Accent)) }));
+        // ===================== כלים =====================
+        Add("calculator", "מחשבון", "כלים", 323, 358, Calculator);
+        Add("converter", "ממיר יחידות", "כלים", 472, 254, Converter);
+        Add("folder", "תיקיות מועדפות", "כלים", 472, 246, Folders);
 
-        // ===== כלים =====
-        Add("calc_mini", "מחשבון מהיר", "כלים", 240, 150, (w, l) => CalcMini(w, l));
-        Add("temp_manual", "טמפרטורה", "כלים", 200, 120, (w, l) => WidgetUtil.Center(WidgetUtil.Big(w.Get("temp", "20") + "°", 34), new TextBlock { Text = w.Get("city", "מקומי"), Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center }));
-        Add("battery_ring", "סוללה (טבעת)", "כלים", 160, 160, (w, l) => BatteryRing(w, l));
-
-        // ===== פיד (Live Feed) =====
-        Add("feed_headlines", "כותרות מתחלפות", "עדכונים", 300, 110, (w, l) => FeedHeadlines(w, l));
-        Add("feed_breaking", "מבזק אחרון", "עדכונים", 300, 130, (w, l) => FeedBreaking(w, l));
-        Add("feed_top", "חמש הכותרות המובילות", "עדכונים", 300, 180, (w, l) => FeedTop(w, l));
-        Add("feed_source", "מקור נבחר", "עדכונים", 300, 180, (w, l) => FeedBySource(w, l));
-        Add("feed_media", "תמונה ומדיה", "עדכונים", 300, 220, (w, l) => FeedMedia(w, l));
-
-        // ===== מזג אוויר (Open-Meteo, ללא מפתח) =====
-        Add("weather", "מזג אוויר", "מערכת", 240, 150, (w, l) => Weather(w, l));
+        // ===================== מדיה =====================
+        Add("media", "נגן מדיה", "מדיה", 677, 240, Media);
 
         return list;
     }
 
-    // ---------- בונים ----------
-    private static FrameworkElement Progress(WidgetInstance w, bool live, string label, Func<double> pct)
+    // ===================== זמן =====================
+    private static void AnalogClock(Canvas c, bool live)
     {
-        var t = new TextBlock { Text = label, Opacity = 0.75, HorizontalAlignment = HorizontalAlignment.Center };
-        var v = WidgetUtil.Big("", 22);
-        var bar = new ProgressBar { Maximum = 100, Height = 10, Foreground = new SolidColorBrush(WidgetUtil.Hex(w.Accent)) };
-        var panel = WidgetUtil.Center(t, v, bar);
-        WidgetUtil.Live(panel, 30, () => { double p = pct(); bar.Value = p; v.Text = $"{p:N0}%"; }, live);
-        return panel;
-    }
-
-    private static FrameworkElement AnalogClock(WidgetInstance w, bool live)
-    {
-        var canvas = new Canvas { Width = 150, Height = 150 };
-        canvas.Children.Add(new Ellipse { Width = 150, Height = 150, Stroke = new SolidColorBrush(WidgetUtil.Hex(w.Accent)), StrokeThickness = 3 });
-        var hour = new Line { Stroke = new SolidColorBrush(Colors.White), StrokeThickness = 4 };
-        var min = new Line { Stroke = new SolidColorBrush(Colors.White), StrokeThickness = 3 };
-        var sec = new Line { Stroke = new SolidColorBrush(WidgetUtil.Hex(w.Accent)), StrokeThickness = 1.5 };
-        canvas.Children.Add(hour); canvas.Children.Add(min); canvas.Children.Add(sec);
-        double cx = 75, cy = 75;
-        void Hand(Line ln, double angleDeg, double len) { double a = (angleDeg - 90) * Math.PI / 180; ln.X1 = cx; ln.Y1 = cy; ln.X2 = cx + len * Math.Cos(a); ln.Y2 = cy + len * Math.Sin(a); }
-        WidgetUtil.Live(canvas, 1, () =>
+        double cx = 188, cy = 165;
+        var hour = new Line { Stroke = new SolidColorBrush(White), StrokeThickness = 9, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+        var min = new Line { Stroke = new SolidColorBrush(White), StrokeThickness = 6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+        var sec = new Line { Stroke = new SolidColorBrush(Color.FromArgb(255, 235, 60, 60)), StrokeThickness = 2.5, StrokeStartLineCap = PenLineCap.Round };
+        c.Children.Add(hour); c.Children.Add(min); c.Children.Add(sec);
+        c.Children.Add(new Ellipse { Width = 16, Height = 16, Fill = new SolidColorBrush(White) }.Pos(cx - 8, cy - 8));
+        c.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = new SolidColorBrush(Color.FromArgb(255, 235, 60, 60)) }.Pos(cx - 4, cy - 4));
+        void Hand(Line ln, double ang, double len) { double a = (ang - 90) * Math.PI / 180; ln.X1 = cx; ln.Y1 = cy; ln.X2 = cx + len * Math.Cos(a); ln.Y2 = cy + len * Math.Sin(a); }
+        WidgetUtil.Live(c, 1, () =>
         {
             var n = DateTime.Now;
-            Hand(hour, (n.Hour % 12 + n.Minute / 60.0) * 30, 38);
-            Hand(min, n.Minute * 6, 54);
-            Hand(sec, n.Second * 6, 60);
+            Hand(hour, (n.Hour % 12 + n.Minute / 60.0) * 30, 80);
+            Hand(min, n.Minute * 6, 115);
+            Hand(sec, n.Second * 6, 130);
         }, live);
-        return WidgetUtil.Center(canvas);
     }
 
-    private static FrameworkElement Countdown(WidgetInstance w, bool live)
+    private static void DigitalClock(Canvas c, bool live)
     {
-        var t = WidgetUtil.Big("", 22);
-        var label = new TextBlock { Text = w.Get("label", "אירוע"), Opacity = 0.75, HorizontalAlignment = HorizontalAlignment.Center };
-        var panel = WidgetUtil.Center(label, t);
-        WidgetUtil.Live(panel, 30, () =>
-        {
-            if (DateTime.TryParse(w.Get("date", ""), out var target))
-            {
-                var left = target - DateTime.Now;
-                t.Text = left.TotalSeconds > 0 ? $"{(int)left.TotalDays} ימים" : "הגיע!";
-            }
-            else t.Text = "הגדר תאריך";
-        }, live);
-        return panel;
+        var time = WidgetUtil.Txt(c, 0, 95, "", 92, White, true, 394, TextAlignment.Center);
+        var date = WidgetUtil.Txt(c, 0, 250, "", 26, Dim, false, 394, TextAlignment.Center);
+        WidgetUtil.Live(c, 1, () => { var n = DateTime.Now; time.Text = n.ToString("HH:mm"); date.Text = n.ToString("dddd, d MMMM yyyy", new CultureInfo("he-IL")); }, live);
     }
 
-    private static FrameworkElement Stopwatch(WidgetInstance w, bool live)
+    private static void WorldClock(Canvas c, bool live)
+    {
+        // שלוש שורות שעונים בצד ימין (ליד אייקוני השעון המצוירים)
+        (string name, int off)[] zones = { ("לונדון", -2), ("פריז", -1), ("ניו יורק", -7) };
+        var labels = new TextBlock[3]; var times = new TextBlock[3];
+        double[] ys = { 52, 120, 188 };
+        for (int i = 0; i < 3; i++)
+        {
+            labels[i] = WidgetUtil.Txt(c, 300, ys[i], zones[i].name, 20, White, true, 110, TextAlignment.Right);
+            times[i] = WidgetUtil.Txt(c, 300, ys[i] + 26, "", 24, WidgetUtil.Hex("#7FD4FF"), true, 110, TextAlignment.Right);
+        }
+        WidgetUtil.Live(c, 1, () => { for (int i = 0; i < 3; i++) times[i].Text = DateTime.UtcNow.AddHours(zones[i].off).ToString("HH:mm"); }, live);
+    }
+
+    private static void StopwatchW(Canvas c, bool live)
     {
         var sw = new System.Diagnostics.Stopwatch();
-        var t = WidgetUtil.Big("00:00:00", 24);
-        var start = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 } };
-        var stop = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 } };
-        var reset = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 } };
-        start.Click += (_, _) => sw.Start(); stop.Click += (_, _) => sw.Stop(); reset.Click += (_, _) => { sw.Reset(); t.Text = "00:00:00"; };
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center, Children = { start, stop, reset } };
-        var panel = WidgetUtil.Center(t, bar);
-        WidgetUtil.Live(panel, 0.2, () => { if (sw.IsRunning) t.Text = sw.Elapsed.ToString(@"hh\:mm\:ss"); }, live);
-        return panel;
+        var disp = WidgetUtil.Txt(c, 0, 235, "00:00", 40, White, true, 303, TextAlignment.Center);
+        // כפתור הפעלה/עצירה מעל החוגה
+        var toggle = HitButton(c, 95, 70, 115, 115);
+        toggle.Click += (_, _) => { if (sw.IsRunning) sw.Stop(); else sw.Start(); };
+        var reset = HitButton(c, 40, 300, 90, 56); reset.Click += (_, _) => { sw.Reset(); disp.Text = "00:00"; };
+        var stop = HitButton(c, 175, 300, 90, 56); stop.Click += (_, _) => sw.Stop();
+        WidgetUtil.Live(c, 0.1, () => { if (sw.IsRunning) disp.Text = sw.Elapsed.ToString(sw.Elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss"); }, live);
     }
 
-    private static FrameworkElement Pomodoro(WidgetInstance w, bool live)
+    private static void CalendarW(Canvas c, bool live)
     {
-        DateTime? target = null;
-        int minutes = int.TryParse(w.Get("minutes", "25"), out var m) ? m : 25;
-        var t = WidgetUtil.Big($"{minutes}:00", 26);
-        var startBtn = new Button { Content = "התחל" };
-        startBtn.Click += (_, _) => target = DateTime.Now.AddMinutes(minutes);
-        var panel = WidgetUtil.Center(t, startBtn);
-        WidgetUtil.Live(panel, 0.5, () =>
+        var now = DateTime.Now;
+        WidgetUtil.Txt(c, 0, 40, now.ToString("MMMM yyyy", new CultureInfo("he-IL")), 26, White, true, 430, TextAlignment.Center);
+        string[] wd = { "א", "ב", "ג", "ד", "ה", "ו", "ש" };
+        double gx = 35, gy = 95, cw = (430 - 70) / 7.0, ch = 34;
+        for (int i = 0; i < 7; i++) WidgetUtil.Txt(c, gx + i * cw, gy, wd[i], 15, Dim, false, cw, TextAlignment.Center);
+        var first = new DateTime(now.Year, now.Month, 1);
+        int startCol = ((int)first.DayOfWeek); // Sunday=0 → col0=א
+        int days = DateTime.DaysInMonth(now.Year, now.Month);
+        for (int d = 1; d <= days; d++)
         {
-            if (target.HasValue)
-            {
-                var left = target.Value - DateTime.Now;
-                t.Text = left.TotalSeconds > 0 ? left.ToString(@"mm\:ss") : "סיום!";
-            }
-        }, live);
-        return panel;
-    }
-
-    private static FrameworkElement RamWidget(WidgetInstance w, bool live)
-    {
-        var t = new TextBlock { Text = "זיכרון", Opacity = 0.75, HorizontalAlignment = HorizontalAlignment.Center };
-        var v = WidgetUtil.Big("—", 22);
-        var bar = new ProgressBar { Maximum = 100, Height = 8, Foreground = new SolidColorBrush(WidgetUtil.Hex(w.Accent)) };
-        var panel = WidgetUtil.Center(t, v, bar);
-        System.Diagnostics.PerformanceCounter? pc = null;
-        double total = 0;
-        if (live) { try { pc = new("Memory", "Available MBytes"); total = TotalRam(); } catch { } }
-        panel.Unloaded += (_, _) => { try { pc?.Dispose(); } catch { } };
-        WidgetUtil.Live(panel, 2, () =>
-        {
-            if (!live || pc == null) { v.Text = "8.0 / 16.0 GB"; bar.Value = 50; return; }
-            double avail = pc.NextValue();
-            if (total > 0) { double used = total - avail; bar.Value = Math.Clamp(used / total * 100, 0, 100); v.Text = $"{used / 1024:N1}/{total / 1024:N1} GB"; }
-            else v.Text = $"{avail:N0} MB פנוי";
-        }, live);
-        return panel;
-    }
-
-    private static FrameworkElement DiskWidget(WidgetInstance w, bool live, string drive)
-    {
-        var t = new TextBlock { Text = "דיסק " + drive, Opacity = 0.75, HorizontalAlignment = HorizontalAlignment.Center };
-        var v = WidgetUtil.Big("—", 18);
-        var bar = new ProgressBar { Maximum = 100, Height = 8, Foreground = new SolidColorBrush(WidgetUtil.Hex(w.Accent)) };
-        var panel = WidgetUtil.Center(t, v, bar);
-        WidgetUtil.Live(panel, 10, () =>
-        {
-            try { var d = new System.IO.DriveInfo(drive); if (d.IsReady) { double tot = d.TotalSize, free = d.AvailableFreeSpace; bar.Value = (tot - free) / tot * 100; v.Text = $"{free / 1e9:N0} GB פנוי"; } }
-            catch { v.Text = "לא זמין"; }
-        }, live);
-        return panel;
-    }
-
-    private static FrameworkElement DiskAll(WidgetInstance w, bool live)
-    {
-        var sp = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        try
-        {
-            foreach (var d in System.IO.DriveInfo.GetDrives().Where(d => d.IsReady).Take(4))
-                sp.Children.Add(new TextBlock { Text = $"{d.Name} {d.AvailableFreeSpace / 1e9:N0}/{d.TotalSize / 1e9:N0} GB", FontSize = 13 });
+            int idx = startCol + d - 1; int row = idx / 7, col = idx % 7;
+            double x = gx + col * cw, y = gy + 28 + row * ch;
+            bool today = d == now.Day;
+            if (today)
+                c.Children.Add(new Border { Width = 30, Height = 28, CornerRadius = new CornerRadius(6), Background = new SolidColorBrush(WidgetUtil.Hex("#2E86FF")) }.Pos(x + cw / 2 - 15, y - 2));
+            WidgetUtil.Txt(c, x, y, d.ToString(), 15, today ? White : Dim, today, cw, TextAlignment.Center);
         }
-        catch { }
-        return sp;
     }
 
-    private static FrameworkElement NetWidget(WidgetInstance w, bool live)
+    // ===================== מידע =====================
+    private static void Weather(Canvas c, bool live)
     {
-        var t = new TextBlock { Text = "רשת", Opacity = 0.75, HorizontalAlignment = HorizontalAlignment.Center };
-        var v = WidgetUtil.Big("—", 20);
-        var panel = WidgetUtil.Center(t, v);
-        System.Diagnostics.PerformanceCounter[] counters = Array.Empty<System.Diagnostics.PerformanceCounter>();
+        var temp = WidgetUtil.Txt(c, 200, 70, "--°", 70, White, true, 190, TextAlignment.Center);
+        var desc = WidgetUtil.Txt(c, 200, 160, "", 20, Dim, false, 190, TextAlignment.Center);
+        var tmin = WidgetUtil.Txt(c, 95, 285, "", 22, WidgetUtil.Hex("#7FD4FF"), true, 70, TextAlignment.Center);
+        var tmax = WidgetUtil.Txt(c, 210, 285, "", 22, WidgetUtil.Hex("#FF8A8A"), true, 70, TextAlignment.Center);
+        async void Update()
+        {
+            try
+            {
+                var w = (c.Parent as FrameworkElement);
+                double lat = 31.78, lon = 35.21;
+                var json = await WidgetUtil.Http.GetStringAsync($"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1");
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                var cur = doc.RootElement.GetProperty("current");
+                temp.Text = $"{cur.GetProperty("temperature_2m").GetDouble():N0}°";
+                desc.Text = WDesc(cur.GetProperty("weather_code").GetInt32());
+                var daily = doc.RootElement.GetProperty("daily");
+                tmin.Text = $"{daily.GetProperty("temperature_2m_min")[0].GetDouble():N0}°";
+                tmax.Text = $"{daily.GetProperty("temperature_2m_max")[0].GetDouble():N0}°";
+            }
+            catch { temp.Text = "--°"; desc.Text = "לא זמין"; }
+        }
+        if (live) { Update(); var t = new DispatcherTimer { Interval = TimeSpan.FromMinutes(20) }; t.Tick += (_, _) => Update(); c.Unloaded += (_, _) => t.Stop(); t.Start(); }
+        else { temp.Text = "22°"; desc.Text = "מעונן חלקית"; tmin.Text = "16°"; tmax.Text = "26°"; }
+    }
+
+    private static string WDesc(int code) => code switch
+    { 0 => "בהיר", 1 or 2 => "מעונן חלקית", 3 => "מעונן", 45 or 48 => "ערפל", >= 51 and <= 67 => "גשם", >= 71 and <= 77 => "שלג", >= 80 and <= 82 => "ממטרים", >= 95 => "סופת רעמים", _ => "" };
+
+    private static void Schedule(Canvas c, bool live)
+    {
+        // מיסוך אזור הרשת המצויר והצגת סדר יום אמיתי (נשמר מקומית לכל ווידג'ט)
+        c.Children.Add(new Border { Width = 470, Height = 250, CornerRadius = new CornerRadius(12), Background = new SolidColorBrush(Color.FromArgb(205, 18, 26, 54)) }.Pos(16, 40));
+        WidgetUtil.Txt(c, 0, 50, DateTime.Now.ToString("dddd, d MMMM", new CultureInfo("he-IL")), 22, White, true, 502, TextAlignment.Center);
+        var list = new StackPanel { Width = 450, Spacing = 4, FlowDirection = FlowDirection.RightToLeft };
+        Canvas.SetLeft(list, 26); Canvas.SetTop(list, 90); c.Children.Add(list);
+        var inst = CurrentInstance(c);
+        void Render()
+        {
+            list.Children.Clear();
+            var items = (inst?.Get("agenda", "") ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            foreach (var it in items.Take(4))
+                list.Children.Add(new TextBlock { Text = "•  " + it, FontSize = 19, Foreground = new SolidColorBrush(White), TextTrimming = TextTrimming.CharacterEllipsis });
+            if (items.Length == 0) list.Children.Add(new TextBlock { Text = "אין פריטים. לחץ + להוספה.", FontSize = 18, Foreground = new SolidColorBrush(Dim) });
+        }
+        var add = new Button { Content = "+", FontSize = 24, Width = 44, Height = 40, Background = new SolidColorBrush(Color.FromArgb(120, 46, 134, 255)), Foreground = new SolidColorBrush(White), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(10) };
+        Canvas.SetLeft(add, 229); Canvas.SetTop(add, 300); c.Children.Add(add);
+        add.Click += async (_, _) =>
+        {
+            if (inst == null) return;
+            var box = new TextBox { PlaceholderText = "פריט חדש", FlowDirection = FlowDirection.RightToLeft };
+            var dlg = new ContentDialog { Title = "הוסף לסדר היום", Content = box, PrimaryButtonText = "הוסף", CloseButtonText = "ביטול", XamlRoot = c.XamlRoot };
+            if (await dlg.ShowAsync() == ContentDialogResult.Primary && box.Text.Trim().Length > 0)
+            { inst.Set("agenda", (inst.Get("agenda", "") + "\n" + box.Text.Trim()).Trim()); WidgetService.Instance.Save(); Render(); }
+        };
+        Render();
+    }
+
+    private static void Todo(Canvas c, bool live)
+    {
+        c.Children.Add(new Border { Width = 440, Height = 230, CornerRadius = new CornerRadius(12), Background = new SolidColorBrush(Color.FromArgb(195, 16, 24, 52)) }.Pos(14, 16));
+        var inst = CurrentInstance(c);
+        var list = new StackPanel { Width = 420, Spacing = 2, FlowDirection = FlowDirection.RightToLeft };
+        Canvas.SetLeft(list, 24); Canvas.SetTop(list, 26); c.Children.Add(list);
+        var items = (inst?.Get("items", "") ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
+        void Save() { if (inst != null) { inst.Set("items", string.Join("\n", items)); WidgetService.Instance.Save(); } }
+        void Render()
+        {
+            list.Children.Clear();
+            foreach (var it in items.ToList())
+            {
+                var cb = new CheckBox { Content = it.TrimStart('✓', ' '), IsChecked = it.StartsWith("✓"), Foreground = new SolidColorBrush(White), MinWidth = 0 };
+                cb.Checked += (_, _) => { int i = items.IndexOf(it); if (i >= 0) { items[i] = "✓ " + it.TrimStart('✓', ' '); Save(); } };
+                cb.Unchecked += (_, _) => { int i = items.IndexOf(it); if (i >= 0) { items[i] = it.TrimStart('✓', ' '); Save(); } };
+                list.Children.Add(cb);
+            }
+            var addRow = new TextBox { PlaceholderText = "משימה חדשה + Enter", FlowDirection = FlowDirection.RightToLeft, Background = new SolidColorBrush(Colors.Transparent), Foreground = new SolidColorBrush(White) };
+            addRow.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter && addRow.Text.Trim().Length > 0) { items.Add(addRow.Text.Trim()); Save(); Render(); } };
+            list.Children.Add(addRow);
+        }
+        Render();
+    }
+
+    private static void Notes(Canvas c, bool live)
+    {
+        var inst = CurrentInstance(c);
+        // פתק צהוב (שמאל) ופתק ורוד (ימין) — טקסט כהה מעל
+        var y = new TextBox { Width = 170, Height = 150, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), Foreground = new SolidColorBrush(Color.FromArgb(255, 40, 30, 0)), FontWeight = FontWeights.SemiBold, FlowDirection = FlowDirection.RightToLeft, Text = inst?.Get("note1", "") ?? "" };
+        var p = new TextBox { Width = 170, Height = 150, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), Foreground = new SolidColorBrush(Color.FromArgb(255, 60, 10, 40)), FontWeight = FontWeights.SemiBold, FlowDirection = FlowDirection.RightToLeft, Text = inst?.Get("note2", "") ?? "" };
+        y.TextChanged += (_, _) => { inst?.Set("note1", y.Text); WidgetService.Instance.Save(); };
+        p.TextChanged += (_, _) => { inst?.Set("note2", p.Text); WidgetService.Instance.Save(); };
+        c.Children.Add(y.Pos(40, 55)); c.Children.Add(p.Pos(255, 55));
+    }
+
+    private static void Contacts(Canvas c, bool live)
+    {
+        // שלושה אווטרים מצוירים → תוויות; שלושה אייקונים (טלפון/צ'אט/מייל) → פתיחת אפליקציות
+        string[] names = { "משתמש 1", "משתמש 2", "משתמש 3" };
+        double[] ys = { 40, 110, 180 };
+        var inst = CurrentInstance(c);
+        for (int i = 0; i < 3; i++)
+            WidgetUtil.Txt(c, 150, ys[i] + 12, inst?.Get("c" + i, names[i]) ?? names[i], 20, White, true, 180, TextAlignment.Right);
+        HitButton(c, 345, 40, 70, 55).Click += (_, _) => OpenUri("tel:");         // טלפון (Phone Link)
+        HitButton(c, 345, 110, 70, 55).Click += (_, _) => OpenApp("ms-chat:");     // צ'אט
+        HitButton(c, 345, 180, 70, 55).Click += (_, _) => OpenApp("mailto:");      // מייל
+    }
+
+    private static void Profile(Canvas c, bool live)
+    {
+        WidgetUtil.Txt(c, 20, 95, Environment.UserName, 22, White, true, 180, TextAlignment.Center);
+        // שלושה פסי סטטיסטיקה מעל הפסים המצוירים: CPU / RAM / דיסק
+        var labels = new[] { "מעבד", "זיכרון", "דיסק" };
+        double[] ys = { 70, 120, 170 };
+        var bars = new Rectangle[3];
+        var vals = new TextBlock[3];
+        for (int i = 0; i < 3; i++)
+        {
+            c.Children.Add(new Border { Width = 230, Height = 14, CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(Color.FromArgb(120, 10, 20, 50)) }.Pos(300, ys[i]));
+            bars[i] = new Rectangle { Width = 1, Height = 14, RadiusX = 7, RadiusY = 7, Fill = new SolidColorBrush(WidgetUtil.Hex(i == 0 ? "#2E86FF" : i == 1 ? "#19C37D" : "#9B59FF")) };
+            c.Children.Add(bars[i].Pos(300, ys[i]));
+            vals[i] = WidgetUtil.Txt(c, 540, ys[i] - 3, "", 15, White, true, 120, TextAlignment.Right);
+        }
+        var cpu = live ? WidgetUtil.Counter("Processor", "% Processor Time", "_Total") : null;
+        double totalRam = live ? TotalRamMb() : 0;
+        var ramc = live ? WidgetUtil.Counter("Memory", "Available MBytes") : null;
+        c.Unloaded += (_, _) => { cpu?.Dispose(); ramc?.Dispose(); };
+        WidgetUtil.Live(c, 2, () =>
+        {
+            double cp = cpu?.NextValue() ?? 30;
+            double rp = (ramc != null && totalRam > 0) ? (totalRam - ramc.NextValue()) / totalRam * 100 : 45;
+            double dp = DiskPct();
+            double[] p = { cp, rp, dp };
+            for (int i = 0; i < 3; i++) { bars[i].Width = Math.Max(1, 230 * Math.Clamp(p[i], 0, 100) / 100); vals[i].Text = $"{labels[i]} {p[i]:N0}%"; }
+        }, live);
+    }
+
+    // ===================== ניטור =====================
+    private static void Cpu(Canvas c, bool live)
+    {
+        WidgetUtil.Txt(c, 230, 70, "CPU", 22, Dim, true, 200, TextAlignment.Center);
+        var val = WidgetUtil.Txt(c, 230, 100, "--%", 56, White, true, 200, TextAlignment.Center);
+        var temp = WidgetUtil.Txt(c, 560, 150, "", 20, WidgetUtil.Hex("#FFB36B"), true, 90, TextAlignment.Center);
+        var cpu = live ? WidgetUtil.Counter("Processor", "% Processor Time", "_Total") : null;
+        c.Unloaded += (_, _) => cpu?.Dispose();
+        WidgetUtil.Live(c, 1.5, () =>
+        {
+            val.Text = $"{(cpu?.NextValue() ?? 23):N0}%";
+            temp.Text = TryCpuTemp(out var t) ? $"{t:N0}°" : "";
+        }, live);
+    }
+
+    private static void Ram(Canvas c, bool live) => RingWidget(c, live, 370, 95, "RAM", isRam: true);
+    private static void Disk(Canvas c, bool live) => RingWidget(c, live, 340, 85, "C:", isRam: false);
+
+    private static void RingWidget(Canvas c, bool live, double cx, double cy, string label, bool isRam)
+    {
+        double rad = 52, th = 14;
+        c.Children.Add(new Ellipse { Width = rad * 2, Height = rad * 2, Stroke = new SolidColorBrush(Color.FromArgb(90, 120, 160, 220)), StrokeThickness = th }.Pos(cx - rad, cy - rad));
+        var arc = new Microsoft.UI.Xaml.Shapes.Path { Stroke = new SolidColorBrush(WidgetUtil.Hex(isRam ? "#36C5FF" : "#21E6A5")), StrokeThickness = th, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+        c.Children.Add(arc);
+        var pct = WidgetUtil.Txt(c, cx - 50, cy - 16, "--%", 26, White, true, 100, TextAlignment.Center);
+        var sub = WidgetUtil.Txt(c, cx - 60, cy + 16, "", 13, Dim, false, 120, TextAlignment.Center);
+        var ramc = (live && isRam) ? WidgetUtil.Counter("Memory", "Available MBytes") : null;
+        double totalRam = (live && isRam) ? TotalRamMb() : 0;
+        c.Unloaded += (_, _) => ramc?.Dispose();
+        WidgetUtil.Live(c, 2, () =>
+        {
+            double p; string s;
+            if (isRam)
+            {
+                if (ramc != null && totalRam > 0) { double used = totalRam - ramc.NextValue(); p = used / totalRam * 100; s = $"{used / 1024:N1}/{totalRam / 1024:N1} GB"; }
+                else { p = 45; s = ""; }
+            }
+            else
+            {
+                try { var d = new System.IO.DriveInfo("C:\\"); double tot = d.TotalSize, free = d.AvailableFreeSpace; p = (tot - free) / tot * 100; s = $"{free / 1e9:N0} GB פנוי"; }
+                catch { p = 0; s = ""; }
+            }
+            pct.Text = $"{p:N0}%"; sub.Text = s;
+            arc.Data = ArcGeometry(cx, cy, rad, Math.Clamp(p, 0, 99.9));
+        }, live);
+    }
+
+    private static void Battery(Canvas c, bool live)
+    {
+        var pct = WidgetUtil.Txt(c, 60, 95, "--%", 46, White, true, 300, TextAlignment.Center);
+        var state = WidgetUtil.Txt(c, 60, 160, "", 18, Dim, false, 300, TextAlignment.Center);
+        WidgetUtil.Live(c, 10, () =>
+        {
+            try
+            {
+                var bs = Windows.System.Power.PowerManager.BatteryStatus;
+                if (bs == Windows.System.Power.BatteryStatus.NotPresent) { pct.Text = "חשמל"; state.Text = "אין סוללה"; return; }
+                pct.Text = Windows.System.Power.PowerManager.RemainingChargePercent + "%";
+                state.Text = bs == Windows.System.Power.BatteryStatus.Charging ? "בטעינה" : "בשימוש";
+            }
+            catch { pct.Text = "--%"; }
+        }, live);
+    }
+
+    private static void Network(Canvas c, bool live)
+    {
+        var down = WidgetUtil.Txt(c, 500, 85, "--", 22, WidgetUtil.Hex("#36C5FF"), true, 150, TextAlignment.Center);
+        var up = WidgetUtil.Txt(c, 500, 155, "--", 22, WidgetUtil.Hex("#C58CFF"), true, 150, TextAlignment.Center);
+        System.Diagnostics.PerformanceCounter[] recv = Array.Empty<System.Diagnostics.PerformanceCounter>();
+        System.Diagnostics.PerformanceCounter[] sent = Array.Empty<System.Diagnostics.PerformanceCounter>();
         if (live)
         {
             try
             {
                 var cat = new System.Diagnostics.PerformanceCounterCategory("Network Interface");
-                counters = cat.GetInstanceNames().Where(n => !n.Contains("Loopback")).Select(n => { var c = new System.Diagnostics.PerformanceCounter("Network Interface", "Bytes Total/sec", n); c.NextValue(); return c; }).ToArray();
+                var names = cat.GetInstanceNames().Where(n => !n.Contains("Loopback")).ToArray();
+                recv = names.Select(n => { var x = new System.Diagnostics.PerformanceCounter("Network Interface", "Bytes Received/sec", n); x.NextValue(); return x; }).ToArray();
+                sent = names.Select(n => { var x = new System.Diagnostics.PerformanceCounter("Network Interface", "Bytes Sent/sec", n); x.NextValue(); return x; }).ToArray();
             }
             catch { }
         }
-        panel.Unloaded += (_, _) => { foreach (var c in counters) try { c.Dispose(); } catch { } };
-        WidgetUtil.Live(panel, 1.5, () =>
+        c.Unloaded += (_, _) => { foreach (var x in recv) x.Dispose(); foreach (var x in sent) x.Dispose(); };
+        WidgetUtil.Live(c, 1.5, () =>
         {
-            if (!live) { v.Text = "2.4 Mbps"; return; }
-            double b = 0; foreach (var c in counters) try { b += c.NextValue(); } catch { }
-            double bits = b * 8;
-            v.Text = bits >= 1e6 ? $"{bits / 1e6:N1} Mbps" : $"{bits / 1e3:N0} Kbps";
+            if (!live) { down.Text = "2.4 Mbps"; up.Text = "0.6 Mbps"; return; }
+            double r = recv.Sum(x => { try { return x.NextValue(); } catch { return 0; } });
+            double s = sent.Sum(x => { try { return x.NextValue(); } catch { return 0; } });
+            down.Text = Rate(r); up.Text = Rate(s);
         }, live);
-        return panel;
     }
 
-    private static FrameworkElement BatteryWidget(WidgetInstance w, bool live)
-    {
-        var t = WidgetUtil.Big("—", 30);
-        var panel = WidgetUtil.Center(new TextBlock { Text = "סוללה", Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center }, t);
-        WidgetUtil.Live(panel, 10, () => t.Text = BatteryText(), live);
-        return panel;
-    }
+    private static string Rate(double bytesPerSec)
+    { double b = bytesPerSec * 8; return b >= 1e6 ? $"{b / 1e6:N1} Mbps" : $"{b / 1e3:N0} Kbps"; }
 
-    private static FrameworkElement BatteryRing(WidgetInstance w, bool live)
+    // ===================== כלים =====================
+    private static void Calculator(Canvas c, bool live)
     {
-        var ring = new ProgressRing { IsIndeterminate = false, Value = 50, Width = 90, Height = 90, Foreground = new SolidColorBrush(WidgetUtil.Hex(w.Accent)) };
-        var t = new TextBlock { Text = "—", HorizontalAlignment = HorizontalAlignment.Center };
-        var panel = WidgetUtil.Center(ring, t);
-        WidgetUtil.Live(panel, 10, () =>
-        {
-            try { int pct = Windows.System.Power.PowerManager.RemainingChargePercent; ring.Value = Math.Clamp(pct, 0, 100); t.Text = BatteryText(); }
-            catch { ring.Value = 50; t.Text = "—"; }
-        }, live);
-        return panel;
-    }
-
-    private static string BatteryText()
-    {
-        try
-        {
-            if (Windows.System.Power.PowerManager.BatteryStatus == Windows.System.Power.BatteryStatus.NotPresent)
-                return "חשמל";
-            return Windows.System.Power.PowerManager.RemainingChargePercent + "%";
-        }
-        catch { return "—"; }
-    }
-
-    private static FrameworkElement StickyNote(WidgetInstance w, bool live)
-    {
-        var box = new TextBox { Text = w.Get("text", ""), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, BorderThickness = new Thickness(0), Background = new SolidColorBrush(Colors.Transparent), VerticalAlignment = VerticalAlignment.Stretch, PlaceholderText = "כתוב כאן..." };
-        box.TextChanged += (_, _) => { w.Set("text", box.Text); WidgetService.Instance.Save(); };
-        return box;
-    }
-
-    private static FrameworkElement Todo(WidgetInstance w, bool live)
-    {
-        var items = w.Get("items", "").Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
-        var sp = new StackPanel { Spacing = 2 };
-        var panel = new StackPanel { Spacing = 4 };
-        void Rebuild()
-        {
-            sp.Children.Clear();
-            foreach (var it in items.ToList())
+        var disp = WidgetUtil.Txt(c, 20, 55, "0", 34, White, true, 285, TextAlignment.Right);
+        string expr = "";
+        void Set(string s) { expr = s; disp.Text = s.Length == 0 ? "0" : s.Length > 14 ? s[^14..] : s; }
+        string[,] keys = { { "7", "8", "9", "/" }, { "4", "5", "6", "*" }, { "1", "2", "3", "-" }, { "0", ".", "=", "+" } };
+        double[] colx = { 55, 130, 205, 275 }; double[] rowy = { 150, 215, 280, 345 };
+        for (int r = 0; r < 4; r++)
+            for (int col = 0; col < 4; col++)
             {
-                var cb = new CheckBox { Content = it.TrimStart('✓', ' '), IsChecked = it.StartsWith("✓") };
-                cb.Checked += (_, _) => { int i = items.IndexOf(it); if (i >= 0) items[i] = "✓ " + cb.Content; w.Set("items", string.Join("\n", items)); WidgetService.Instance.Save(); };
-                sp.Children.Add(cb);
+                string k = keys[r, col];
+                var b = HitButton(c, colx[col] - 32, rowy[r] - 30, 64, 58);
+                b.Click += (_, _) =>
+                {
+                    if (k == "=") { try { Set(Eval(expr).ToString("G8")); } catch { Set("שגיאה"); expr = ""; } }
+                    else { if (disp.Text == "שגיאה") expr = ""; Set(expr + k); }
+                };
             }
+    }
+
+    private static void Converter(Canvas c, bool live)
+    {
+        c.Children.Add(new Border { Width = 320, Height = 210, CornerRadius = new CornerRadius(12), Background = new SolidColorBrush(Color.FromArgb(205, 16, 24, 52)) }.Pos(130, 30));
+        var cats = new (string name, (string u, double f)[] units)[]
+        {
+            ("אורך", new[]{("מ'",1.0),("ק\"מ",1000.0),("ס\"מ",0.01),("מייל",1609.34)}),
+            ("משקל", new[]{("ק\"ג",1.0),("גרם",0.001),("טון",1000.0),("פאונד",0.453592)}),
+        };
+        var catBox = new ComboBox { Width = 300, FlowDirection = FlowDirection.RightToLeft };
+        foreach (var k in cats) catBox.Items.Add(k.name); catBox.SelectedIndex = 0;
+        var input = new TextBox { Width = 140, PlaceholderText = "ערך", FlowDirection = FlowDirection.RightToLeft };
+        var from = new ComboBox { Width = 140 }; var to = new ComboBox { Width = 140 };
+        var result = new TextBlock { Width = 300, FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(White), FlowDirection = FlowDirection.RightToLeft, TextAlignment = TextAlignment.Center };
+        void FillUnits() { var u = cats[catBox.SelectedIndex].units; from.Items.Clear(); to.Items.Clear(); foreach (var x in u) { from.Items.Add(x.u); to.Items.Add(x.u); } from.SelectedIndex = 0; to.SelectedIndex = 1; }
+        void Calc() { if (double.TryParse(input.Text, out var v) && from.SelectedIndex >= 0 && to.SelectedIndex >= 0) { var u = cats[catBox.SelectedIndex].units; result.Text = $"{v * u[from.SelectedIndex].f / u[to.SelectedIndex].f:G6}"; } }
+        catBox.SelectionChanged += (_, _) => { FillUnits(); Calc(); };
+        input.TextChanged += (_, _) => Calc(); from.SelectionChanged += (_, _) => Calc(); to.SelectionChanged += (_, _) => Calc();
+        FillUnits();
+        c.Children.Add(catBox.Pos(140, 40));
+        c.Children.Add(from.Pos(140, 85)); c.Children.Add(to.Pos(295, 85));
+        c.Children.Add(input.Pos(140, 135));
+        c.Children.Add(result.Pos(140, 180));
+    }
+
+    private static void Folders(Canvas c, bool live)
+    {
+        // אייקון תיקייה → פתיחת מסמכים; שלוש שורות → מסמכים/תמונות/הורדות
+        HitButton(c, 25, 55, 140, 130).Click += (_, _) => OpenPath(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+        (string label, string path, double y)[] rows =
+        {
+            ("מסמכים", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), 60),
+            ("תמונות", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), 118),
+            ("הורדות", System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"), 176),
+        };
+        foreach (var r in rows)
+        {
+            WidgetUtil.Txt(c, 220, r.y + 6, r.label, 18, White, true, 230, TextAlignment.Right);
+            var hb = HitButton(c, 200, r.y - 6, 260, 46); var path = r.path; hb.Click += (_, _) => OpenPath(path);
         }
-        var add = new TextBox { PlaceholderText = "מטלה חדשה + Enter" };
-        add.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter && add.Text.Trim().Length > 0) { items.Add(add.Text.Trim()); add.Text = ""; w.Set("items", string.Join("\n", items)); WidgetService.Instance.Save(); Rebuild(); } };
-        Rebuild();
-        panel.Children.Add(add); panel.Children.Add(new ScrollViewer { Content = sp, MaxHeight = 150 });
-        return panel;
     }
 
-    private static FrameworkElement Counter(WidgetInstance w, bool live)
+    // ===================== מדיה =====================
+    private static void Media(Canvas c, bool live)
     {
-        int val = int.TryParse(w.Get("value", "0"), out var v) ? v : 0;
-        var num = WidgetUtil.Big(val.ToString(), 36);
-        var minus = new Button { Content = "−", Width = 44 }; var plus = new Button { Content = "+", Width = 44 };
-        void Save() { w.Set("value", val.ToString()); WidgetService.Instance.Save(); num.Text = val.ToString(); }
-        minus.Click += (_, _) => { val--; Save(); }; plus.Click += (_, _) => { val++; Save(); };
-        return WidgetUtil.Center(num, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Children = { minus, plus } });
-    }
-
-    private static FrameworkElement QuickLaunch(WidgetInstance w, bool live)
-    {
-        var sp = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var path in w.Get("apps", "").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        var title = WidgetUtil.Txt(c, 230, 55, "אין מדיה מתנגנת", 22, White, true, 300, TextAlignment.Right);
+        var artist = WidgetUtil.Txt(c, 230, 90, "", 16, Dim, false, 300, TextAlignment.Right);
+        // פקדים: previous/play/next (לפי מיקומי הכפתורים המצוירים)
+        HitButton(c, 430, 170, 56, 56).Click += (_, _) => MediaCmd(0);   // prev (right icon in RTL design ~ skip-back)
+        HitButton(c, 500, 160, 76, 76).Click += (_, _) => MediaCmd(1);   // play/pause (center)
+        HitButton(c, 590, 170, 56, 56).Click += (_, _) => MediaCmd(2);   // next
+        WidgetUtil.Live(c, 3, async () =>
         {
-            var b = new Button { Content = System.IO.Path.GetFileNameWithoutExtension(path), HorizontalAlignment = HorizontalAlignment.Stretch };
-            b.Click += (_, _) => { try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); } catch { } };
-            sp.Children.Add(b);
-        }
-        if (sp.Children.Count == 0) sp.Children.Add(new TextBlock { Text = "הגדר תוכנות בעריכה", Opacity = 0.6, HorizontalAlignment = HorizontalAlignment.Center });
-        return sp;
-    }
-
-    private static FrameworkElement SearchWeb(WidgetInstance w, bool live)
-    {
-        var box = new AutoSuggestBox { PlaceholderText = "חיפוש בגוגל...", QueryIcon = new SymbolIcon(Symbol.Find) };
-        box.QuerySubmitted += (_, e) => { try { Process.Start(new ProcessStartInfo("https://www.google.com/search?q=" + Uri.EscapeDataString(e.QueryText)) { UseShellExecute = true }); } catch { } };
-        return WidgetUtil.Center(box);
-    }
-
-    private static FrameworkElement HabitWeek(WidgetInstance w, bool live)
-    {
-        var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
-        string[] days = { "א", "ב", "ג", "ד", "ה", "ו", "ש" };
-        var state = w.Get("days", "0000000").PadRight(7, '0').ToCharArray();
-        for (int i = 0; i < 7; i++)
-        {
-            int idx = i;
-            var cb = new ToggleButton { Content = days[i], Width = 32, Height = 32, IsChecked = state[i] == '1' };
-            cb.Click += (_, _) => { state[idx] = cb.IsChecked == true ? '1' : '0'; w.Set("days", new string(state)); WidgetService.Instance.Save(); };
-            sp.Children.Add(cb);
-        }
-        return WidgetUtil.Center(sp);
-    }
-
-    private static FrameworkElement ImageFrame(WidgetInstance w, bool live)
-    {
-        var grid = new Grid();
-        var path = w.Get("path", "");
-        if (!string.IsNullOrEmpty(path) && System.IO.File.Exists(path))
-        {
-            try { grid.Children.Add(new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(path)), Stretch = Stretch.UniformToFill }); }
-            catch { }
-        }
-        else grid.Children.Add(new TextBlock { Text = "בחר תמונה בעריכה", Opacity = 0.6, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
-        return grid;
-    }
-
-    private static FrameworkElement Dice(WidgetInstance w, bool live)
-    {
-        var num = WidgetUtil.Big("?", 44);
-        var btn = new Button { Content = "הטל קובייה", HorizontalAlignment = HorizontalAlignment.Center };
-        var rnd = new Random();
-        btn.Click += (_, _) => num.Text = rnd.Next(1, 7).ToString();
-        return WidgetUtil.Center(num, btn);
-    }
-
-    private static FrameworkElement RandomPicker(WidgetInstance w, bool live)
-    {
-        var res = WidgetUtil.Big("—", 22);
-        var btn = new Button { Content = "בחר", HorizontalAlignment = HorizontalAlignment.Center };
-        var rnd = new Random();
-        btn.Click += (_, _) => { var opts = w.Get("options", "").Split('\n', StringSplitOptions.RemoveEmptyEntries); if (opts.Length > 0) res.Text = opts[rnd.Next(opts.Length)]; };
-        return WidgetUtil.Center(res, btn);
-    }
-
-    private static FrameworkElement CalcMini(WidgetInstance w, bool live)
-    {
-        var inp = new TextBox { PlaceholderText = "2+2*3" };
-        var res = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, FontSize = 20, FontWeight = FontWeights.SemiBold };
-        inp.TextChanged += (_, _) => { try { res.Text = Eval(inp.Text).ToString("G6"); } catch { res.Text = ""; } };
-        return WidgetUtil.Center(inp, res);
-    }
-
-    // ---------- פיד ----------
-    private static FrameworkElement FeedHeadlines(WidgetInstance w, bool live)
-    {
-        var t = new TextBlock { FontSize = 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis };
-        var src = new TextBlock { Opacity = 0.6, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center };
-        var panel = WidgetUtil.Center(t, src);
-        int idx = 0;
-        WidgetUtil.Live(panel, 5, () =>
-        {
-            var items = FeedService.Instance.Query().Take(10).ToList();
-            if (items.Count == 0) { t.Text = "אין עדכונים"; src.Text = ""; return; }
-            var it = items[idx % items.Count]; idx++;
-            t.Text = it.Title; src.Text = it.SourceName + " · " + FeedReaderPage.Ago(it.Published);
-        }, live);
-        return panel;
-    }
-
-    private static FrameworkElement FeedBreaking(WidgetInstance w, bool live)
-    {
-        var tag = new Border { Background = new SolidColorBrush(WidgetUtil.Hex("#D32F2F")), CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 2, 8, 2), HorizontalAlignment = HorizontalAlignment.Center, Child = new TextBlock { Text = "מבזק", Foreground = new SolidColorBrush(Colors.White), FontWeight = FontWeights.Bold, FontSize = 12 } };
-        var t = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis };
-        var panel = WidgetUtil.Center(tag, t);
-        WidgetUtil.Live(panel, 20, () => { var it = FeedService.Instance.Query().FirstOrDefault(); t.Text = it?.Title ?? "אין עדכונים"; }, live);
-        return panel;
-    }
-
-    private static FrameworkElement FeedTop(WidgetInstance w, bool live)
-    {
-        var sp = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        void Fill()
-        {
-            sp.Children.Clear();
-            foreach (var it in FeedService.Instance.Query().Take(5))
-            {
-                var tb = new TextBlock { Text = "• " + it.Title, FontSize = 13, TextWrapping = TextWrapping.Wrap, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis };
-                sp.Children.Add(tb);
-            }
-            if (sp.Children.Count == 0) sp.Children.Add(new TextBlock { Text = "אין עדכונים", Opacity = 0.6 });
-        }
-        WidgetUtil.Live(sp, 30, Fill, live);
-        return sp;
-    }
-
-    private static FrameworkElement FeedBySource(WidgetInstance w, bool live)
-    {
-        var sp = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        void Fill()
-        {
-            sp.Children.Clear();
-            var srcId = w.Get("sourceId", "");
-            var items = string.IsNullOrEmpty(srcId) ? FeedService.Instance.Query() : FeedService.Instance.Query(sourceIds: new[] { srcId });
-            foreach (var it in items.Take(5))
-                sp.Children.Add(new TextBlock { Text = "• " + it.Title, FontSize = 13, TextWrapping = TextWrapping.Wrap, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis });
-            if (sp.Children.Count == 0) sp.Children.Add(new TextBlock { Text = "הגדר מקור (sourceId) בעריכה", Opacity = 0.6, TextWrapping = TextWrapping.Wrap });
-        }
-        WidgetUtil.Live(sp, 30, Fill, live);
-        return sp;
-    }
-
-    private static FrameworkElement FeedMedia(WidgetInstance w, bool live)
-    {
-        var img = new Image { Stretch = Stretch.UniformToFill, MinHeight = 120 };
-        var t = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 6, 0, 0) };
-        var panel = new StackPanel { Spacing = 2 };
-        panel.Children.Add(new Border { CornerRadius = new CornerRadius(8), Child = img, Height = 120 });
-        panel.Children.Add(t);
-        WidgetUtil.Live(panel, 30, () =>
-        {
-            var it = FeedService.Instance.Query().FirstOrDefault(i => !string.IsNullOrEmpty(i.ImageUrl)) ?? FeedService.Instance.Query().FirstOrDefault();
-            if (it == null) { t.Text = "אין עדכונים"; return; }
-            t.Text = it.Title;
-            if (!string.IsNullOrEmpty(it.ImageUrl)) { try { img.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(it.ImageUrl)); } catch { } }
-        }, live);
-        return panel;
-    }
-
-    // ---------- מזג אוויר ----------
-    private static readonly HttpClient _weatherHttp = new() { Timeout = TimeSpan.FromSeconds(12) };
-    private static FrameworkElement Weather(WidgetInstance w, bool live)
-    {
-        var city = new TextBlock { Text = w.Get("city", "ירושלים"), Opacity = 0.75, HorizontalAlignment = HorizontalAlignment.Center };
-        var temp = WidgetUtil.Big("—", 34);
-        var desc = new TextBlock { Opacity = 0.8, HorizontalAlignment = HorizontalAlignment.Center };
-        var panel = WidgetUtil.Center(city, temp, desc);
-        async void Update()
-        {
+            if (!live) { title.Text = "שם שיר"; artist.Text = "אמן"; return; }
             try
             {
-                double lat = double.TryParse(w.Get("lat", "31.78"), out var la) ? la : 31.78;
-                double lon = double.TryParse(w.Get("lon", "35.21"), out var lo) ? lo : 35.21;
-                var url = $"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,weather_code";
-                var json = await _weatherHttp.GetStringAsync(url);
-                using var doc = System.Text.Json.JsonDocument.Parse(json);
-                var cur = doc.RootElement.GetProperty("current");
-                double tC = cur.GetProperty("temperature_2m").GetDouble();
-                int code = cur.GetProperty("weather_code").GetInt32();
-                temp.Text = $"{tC:N0}°";
-                desc.Text = WeatherDesc(code);
+                var mgr = await Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+                var s = mgr.GetCurrentSession();
+                if (s == null) { title.Text = "אין מדיה מתנגנת"; artist.Text = ""; return; }
+                var props = await s.TryGetMediaPropertiesAsync();
+                title.Text = string.IsNullOrWhiteSpace(props.Title) ? "אין מדיה מתנגנת" : props.Title;
+                artist.Text = props.Artist ?? "";
             }
-            catch { temp.Text = "—"; desc.Text = "לא זמין (אין רשת)"; }
-        }
-        if (live) { Update(); var t = new DispatcherTimer { Interval = TimeSpan.FromMinutes(20) }; t.Tick += (_, _) => Update(); panel.Unloaded += (_, _) => t.Stop(); t.Start(); }
-        else { temp.Text = "21°"; desc.Text = "בהיר"; }
-        return panel;
+            catch { title.Text = "אין מדיה מתנגנת"; artist.Text = ""; }
+        }, live);
     }
 
-    private static string WeatherDesc(int code) => code switch
-    {
-        0 => "בהיר", 1 or 2 => "מעונן חלקית", 3 => "מעונן",
-        45 or 48 => "ערפל", >= 51 and <= 67 => "גשם", >= 71 and <= 77 => "שלג",
-        >= 80 and <= 82 => "ממטרים", >= 95 => "סופת רעמים", _ => "—"
-    };
-
-    // ---------- עזרים ----------
-    private static double TotalRam()
-    {
-        try { using var s = new System.Management.ManagementObjectSearcher("SELECT TotalVisibleMemorySize FROM Win32_OperatingSystem"); foreach (System.Management.ManagementObject mo in s.Get()) return Convert.ToDouble(mo["TotalVisibleMemorySize"]) / 1024d; }
-        catch { } return 0;
-    }
-
-    private static string GetIp()
+    private static async void MediaCmd(int cmd)
     {
         try
         {
-            foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
-                if (ni.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up)
-                    foreach (var a in ni.GetIPProperties().UnicastAddresses)
-                        if (a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !a.Address.ToString().StartsWith("127."))
-                            return a.Address.ToString();
+            var mgr = await Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            var s = mgr.GetCurrentSession(); if (s == null) return;
+            if (cmd == 0) await s.TrySkipPreviousAsync();
+            else if (cmd == 1) await s.TryTogglePlayPauseAsync();
+            else await s.TrySkipNextAsync();
         }
-        catch { } return "—";
+        catch { }
     }
 
-    private static readonly string[] _quotes = {
-        "ההצלחה היא סך כל המאמצים הקטנים שחוזרים על עצמם יום אחר יום.",
-        "הדרך הטובה ביותר לחזות את העתיד היא ליצור אותו.",
-        "אל תספור את הימים, גרום לימים להיספר.",
-        "מי שמזיז הרים מתחיל בהזזת אבנים קטנות.",
-        "משמעת היא הגשר בין מטרות להישגים.",
-        "כל מומחה היה פעם מתחיל.",
-        "התחל במקום בו אתה נמצא, השתמש במה שיש לך, עשה מה שאתה יכול."
-    };
-    private static string Quote() => _quotes[DateTime.Now.DayOfYear % _quotes.Length];
-
-    private static Color ColorOfDay()
+    // ===================== helpers =====================
+    private static WidgetInstance? CurrentInstance(Canvas c)
     {
-        var r = new Random(DateTime.Now.DayOfYear);
-        return Color.FromArgb(255, (byte)r.Next(60, 230), (byte)r.Next(60, 230), (byte)r.Next(60, 230));
+        // מאתר את המופע לפי החלון המארח (דרך tag שמוצב ב-host). פשטני: לא נדרש כאן.
+        return _buildingInstance;
+    }
+    [ThreadStatic] private static WidgetInstance? _buildingInstance;
+    public static void SetBuildingInstance(WidgetInstance? i) => _buildingInstance = i;
+
+    private static Button HitButton(Canvas c, double x, double y, double w, double h)
+    {
+        var b = new Button { Width = w, Height = h, Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(0) };
+        Canvas.SetLeft(b, x); Canvas.SetTop(b, y); c.Children.Add(b);
+        return b;
     }
 
-    private static string MoonName()
+    private static Geometry ArcGeometry(double cx, double cy, double r, double pct)
     {
-        double phase = MoonPhase();
-        return phase switch
+        double sweep = pct / 100.0 * 360.0;
+        double a0 = -90 * Math.PI / 180, a1 = (-90 + sweep) * Math.PI / 180;
+        var p0 = new Point(cx + r * Math.Cos(a0), cy + r * Math.Sin(a0));
+        var p1 = new Point(cx + r * Math.Cos(a1), cy + r * Math.Sin(a1));
+        var fig = new PathFigure { StartPoint = p0, IsClosed = false };
+        fig.Segments.Add(new ArcSegment { Point = p1, Size = new Size(r, r), IsLargeArc = sweep > 180, SweepDirection = SweepDirection.Clockwise });
+        var g = new PathGeometry(); g.Figures.Add(fig); return g;
+    }
+
+    private static double TotalRamMb()
+    { try { using var s = new System.Management.ManagementObjectSearcher("SELECT TotalVisibleMemorySize FROM Win32_OperatingSystem"); foreach (System.Management.ManagementObject mo in s.Get()) return Convert.ToDouble(mo["TotalVisibleMemorySize"]) / 1024d; } catch { } return 0; }
+
+    private static double DiskPct()
+    { try { var d = new System.IO.DriveInfo("C:\\"); return (d.TotalSize - d.AvailableFreeSpace) / (double)d.TotalSize * 100; } catch { return 0; } }
+
+    private static bool TryCpuTemp(out double t)
+    {
+        t = 0;
+        try
         {
-            < 0.03 or > 0.97 => "ירח חדש",
-            < 0.22 => "סהרון גובר",
-            < 0.28 => "רבע ראשון",
-            < 0.47 => "גיבן גובר",
-            < 0.53 => "ירח מלא",
-            < 0.72 => "גיבן מתמעט",
-            < 0.78 => "רבע אחרון",
-            _ => "סהרון מתמעט"
-        };
-    }
-    private static double MoonPhase()
-    {
-        var now = DateTime.UtcNow;
-        var known = new DateTime(2000, 1, 6, 18, 14, 0, DateTimeKind.Utc);
-        double days = (now - known).TotalDays;
-        double lunations = days / 29.53058867;
-        return lunations - Math.Floor(lunations);
+            using var s = new System.Management.ManagementObjectSearcher(@"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
+            foreach (System.Management.ManagementObject mo in s.Get()) { t = (Convert.ToDouble(mo["CurrentTemperature"]) - 2732) / 10.0; return t > 0; }
+        }
+        catch { }
+        return false;
     }
 
     private static double Eval(string expr)
-    {
-        // מחשבון בסיסי: +,-,*,/ עם סדר פעולות, ללא סוגריים מקוננים מורכבים
-        var dt = new System.Data.DataTable();
-        var r = dt.Compute(expr, "");
-        return Convert.ToDouble(r);
-    }
+    { var dt = new System.Data.DataTable(); return Convert.ToDouble(dt.Compute(expr, "")); }
+
+    private static void OpenPath(string p) { try { Process.Start(new ProcessStartInfo(p) { UseShellExecute = true }); } catch { } }
+    private static void OpenApp(string uri) { try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); } catch { } }
+    private static void OpenUri(string uri) { try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); } catch { } }
+}
+
+internal static class CanvasPosExt
+{
+    public static T Pos<T>(this T el, double x, double y) where T : UIElement
+    { Canvas.SetLeft(el, x); Canvas.SetTop(el, y); return el; }
 }

@@ -35,14 +35,14 @@ public sealed class WidgetHostWindow : Window
     {
         var def = WidgetCatalog.ById(_inst.TypeId);
         FrameworkElement content;
-        try { content = def?.Build(_inst, true) ?? new TextBlock { Text = "ווידג'ט לא ידוע" }; }
-        catch (Exception ex) { Log.Error("Widgets", ex); content = new TextBlock { Text = "שגיאה" }; }
+        try { WidgetCatalog.SetBuildingInstance(_inst); content = def?.Build(_inst, true) ?? new TextBlock { Text = "ווידג'ט לא ידוע", Foreground = new SolidColorBrush(Colors.White) }; }
+        catch (Exception ex) { Log.Error("Widgets", ex); content = new TextBlock { Text = "שגיאה", Foreground = new SolidColorBrush(Colors.White) }; }
+        finally { WidgetCatalog.SetBuildingInstance(null); }
 
-        // ללא סרגל כותרת/כפתורים - נראה כמו ווידג'ט, לא כמו חלון.
+        // הרקע הוא התמונה החתוכה עצמה (עם פינות מעוגלות שקופות). ללא כרטיס/מסגרת נוספים.
         // גרירה בכל שטח הווידג'ט; עריכה/הסרה בתפריט קליק-ימני.
-        var card = StyleChrome(_inst.Get("style", "glass"), _inst.Accent);
-        card.Padding = new Thickness(12);
-        card.Child = content;
+        var card = new Grid();
+        card.Children.Add(content);
 
         var flyout = new MenuFlyout();
         var miEdit = new MenuFlyoutItem { Text = "עריכה והתאמה" };
@@ -84,12 +84,12 @@ public sealed class WidgetHostWindow : Window
                 p.IsAlwaysOnTop = false; p.IsResizable = true; p.IsMaximizable = false; p.IsMinimizable = false;
             }
             AppWindow.IsShownInSwitchers = false;
-            AppWindow.MoveAndResize(new Windows.Graphics.RectInt32((int)_inst.X, (int)_inst.Y, _inst.Width, _inst.Height + 26));
+            AppWindow.MoveAndResize(new Windows.Graphics.RectInt32((int)_inst.X, (int)_inst.Y, _inst.Width, _inst.Height));
             AppWindow.Changed += (s, e) =>
             {
                 if (e.DidPositionChange || e.DidSizeChange)
                 {
-                    try { _inst.X = AppWindow.Position.X; _inst.Y = AppWindow.Position.Y; _inst.Width = AppWindow.Size.Width; _inst.Height = Math.Max(60, AppWindow.Size.Height - 26); WidgetService.Instance.Save(); } catch { }
+                    try { _inst.X = AppWindow.Position.X; _inst.Y = AppWindow.Position.Y; _inst.Width = AppWindow.Size.Width; _inst.Height = Math.Max(60, AppWindow.Size.Height); WidgetService.Instance.Save(); } catch { }
                 }
             };
 
@@ -142,6 +142,9 @@ public static class WidgetController
 
     public static void RestoreAll()
     {
+        // ניקוי ווידג'טים ישנים שאינם קיימים עוד בקטלוג
+        var stale = WidgetService.Instance.Instances.Where(i => WidgetCatalog.ById(i.TypeId) == null).Select(i => i.InstanceId).ToList();
+        foreach (var id in stale) WidgetService.Instance.Remove(id);
         foreach (var inst in WidgetService.Instance.Instances.ToList())
             Open(inst);
     }
@@ -258,13 +261,14 @@ public sealed class WidgetsPage : ToolPage
     {
         var previewInst = new WidgetInstance { TypeId = def.TypeId };
         FrameworkElement preview;
-        try { preview = def.Build(previewInst, false); } catch { preview = new TextBlock { Text = def.Name }; }
+        try { WidgetCatalog.SetBuildingInstance(previewInst); preview = def.Build(previewInst, false); }
+        catch { preview = new TextBlock { Text = def.Name }; }
+        finally { WidgetCatalog.SetBuildingInstance(null); }
 
         var previewBox = new Border
         {
-            Height = 96, CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(Color.FromArgb(255, 36, 36, 42)),
-            Child = preview, Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 6)
+            Height = 110, CornerRadius = new CornerRadius(8),
+            Child = preview, Margin = new Thickness(0, 0, 0, 6)
         };
         var name = new TextBlock { Text = def.Name, FontSize = 12, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center };
         var add = new Button { Content = "הוסף לשולחן", HorizontalAlignment = HorizontalAlignment.Center, FontSize = 12 };
@@ -288,7 +292,7 @@ public sealed class WidgetsPage : ToolPage
     private async System.Threading.Tasks.Task CreateCustom()
     {
         var typeCombo = new ComboBox { Header = "בסיס הווידג'ט", MinWidth = 220 };
-        var bases = new (string id, string name)[] { ("label", "תווית טקסט"), ("clock_digital", "שעון"), ("counter", "מונה"), ("sticky_note", "פתק"), ("quick_launch", "הפעלה מהירה"), ("image_frame", "תמונה"), ("progress_ring", "טבעת התקדמות"), ("countdown", "ספירה לאחור"), ("search_web", "חיפוש רשת") };
+        var bases = new (string id, string name)[] { ("clock_digital", "שעון דיגיטלי"), ("clock_analog", "שעון אנלוגי"), ("weather", "מזג אוויר"), ("calendar", "לוח שנה"), ("todo", "משימות"), ("notes", "פתקים"), ("cpu", "מעבד"), ("ram", "זיכרון"), ("disk", "דיסק"), ("media", "מדיה") };
         foreach (var b in bases) typeCombo.Items.Add(b.name);
         typeCombo.SelectedIndex = 0;
         var titleBox = new TextBox { Header = "כותרת", Text = "הווידג'ט שלי" };

@@ -50,14 +50,13 @@ public sealed class TrayService
     private const uint TPM_RETURNCMD = 0x100, TPM_RIGHTBUTTON = 0x2;
     private const uint WM_RBUTTONUP = 0x0205, WM_LBUTTONDBLCLK = 0x0203;
 
-    private const uint CMD_OPEN = 1, CMD_EXIT = 2, CMD_FEED = 3, CMD_WS_BASE = 1000;
+    private const uint CMD_OPEN = 1, CMD_EXIT = 2, CMD_WS_BASE = 1000;
 
     private IntPtr _hwnd;
     private bool _added;
 
     public Action? OnOpenRequested;
     public Action? OnExitRequested;
-    public Action? OnFeedRequested;
 
     public void Attach(IntPtr hwnd)
     {
@@ -117,8 +116,6 @@ public sealed class TrayService
         try
         {
             AppendMenu(menu, MF_STRING, CMD_OPEN, "פתח את WinX");
-            if (FeedService.Instance.Settings.TrayFeedEnabled)
-                AppendMenu(menu, MF_STRING, CMD_FEED, "עדכונים אחרונים");
             AppendMenu(menu, MF_SEPARATOR, 0, null);
 
             var workspaces = WorkspaceService.Instance.Workspaces;
@@ -141,7 +138,6 @@ public sealed class TrayService
     {
         if (cmd == 0) return;
         if (cmd == CMD_OPEN) { OnOpenRequested?.Invoke(); return; }
-        if (cmd == CMD_FEED) { OnFeedRequested?.Invoke(); return; }
         if (cmd == CMD_EXIT) { Remove(); OnExitRequested?.Invoke(); return; }
         if (cmd >= CMD_WS_BASE)
         {

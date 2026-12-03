@@ -96,15 +96,11 @@ public sealed partial class MainWindow : Window
             TrayService.Instance.Attach(hwnd);
             TrayService.Instance.OnOpenRequested = () => DispatcherQueue.TryEnqueue(ShowAndActivate);
             TrayService.Instance.OnExitRequested = () => DispatcherQueue.TryEnqueue(() => { _reallyExit = true; TrayService.Instance.Remove(); Application.Current.Exit(); });
-            TrayService.Instance.OnFeedRequested = () => DispatcherQueue.TryEnqueue(Views.FeedSidePanel.Open);
         }
         catch (Exception ex) { Boot.Log("tray failed: " + ex); }
         try { AppWindow.Closing += OnAppWindowClosing; } catch (Exception ex) { Boot.Log("closing hook failed: " + ex); }
         try { Views.DockController.RestoreOnStartup(); } catch (Exception ex) { Boot.Log("dock restore failed: " + ex); }
         try { Views.WidgetController.RestoreAll(); } catch (Exception ex) { Boot.Log("widgets restore failed: " + ex); }
-        try { Views.FeedToast.HookFeed(); } catch (Exception ex) { Boot.Log("toast hook failed: " + ex); }
-        try { FeedService.Instance.StartAutoRefresh(); } catch (Exception ex) { Boot.Log("feed refresh failed: " + ex); }
-        try { Views.FeedSidePanel.RestoreOnStartup(); } catch (Exception ex) { Boot.Log("sidepanel failed: " + ex); }
         Boot.Log("InitTrayAndHotkeys done");
     }
 

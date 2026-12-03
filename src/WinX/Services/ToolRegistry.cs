@@ -57,14 +57,6 @@ public sealed class ToolRegistry
 
     private static List<ToolInfo> BuildTools() => new()
     {
-        // ===== Live Feed =====
-        new() { Id="livefeed", Title="עדכונים", Category="עדכונים", Glyph="",
-            Description="מרכז תוכן מהערוצים הנתמכים, עם חיפוש, שמירה, סימון כנקרא וסינון.", PageType=typeof(FeedReaderPage),
-            Keywords=new[]{"חדשות","news","עדכונים","ערוצים","תוכן"} },
-        new() { Id="feedcenter", Title="מרכז הערוצים", Category="עדכונים", Glyph="",
-            Description="ניהול מקורות, ערוצים אישיים, והיכן התוכן מוצג: ווידג'טים, חלונית צד, מגש והתראות.", PageType=typeof(FeedCenterPage),
-            Keywords=new[]{"feed","ערוצים","מקורות","channels","sources","מרכז"} },
-
         // ===== עיצוב וסביבות =====
         new() { Id="experiences", Title="עיצובים וסביבות", Category="עיצוב", Glyph="",
             Description="החלפת מראה ותחושה של Windows: Mac, Android, Glass, Minimal, Gaming ועוד — עם תצוגה מקדימה וחזרה.", PageType=typeof(ExperiencesPage),
