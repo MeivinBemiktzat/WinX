@@ -76,8 +76,17 @@ internal static class WidgetUtil
         return tb;
     }
 
-    public static System.Diagnostics.PerformanceCounter? Counter(string cat, string ctr, string inst)
-    { try { var c = new System.Diagnostics.PerformanceCounter(cat, ctr, inst); c.NextValue(); return c; } catch { return null; } }
+    public static System.Diagnostics.PerformanceCounter? Counter(string cat, string ctr, string inst = "")
+    {
+        try
+        {
+            var c = string.IsNullOrEmpty(inst)
+                ? new System.Diagnostics.PerformanceCounter(cat, ctr)
+                : new System.Diagnostics.PerformanceCounter(cat, ctr, inst);
+            c.NextValue(); return c;
+        }
+        catch { return null; }
+    }
 
     public static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(12) };
 }
